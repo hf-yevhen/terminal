@@ -9,6 +9,9 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
   reporter: "list",
+  // The first request to a cold dev server compiles the page and its API routes; 5 s is not enough for that
+  expect: { timeout: 15_000 },
+  testIgnore: ["**/.claude/**"],
   use: {
     baseURL: `http://localhost:${PORT}`,
     trace: "on-first-retry",
