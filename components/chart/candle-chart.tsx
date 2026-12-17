@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CandlestickSeries,
   createChart,
@@ -12,20 +12,27 @@ import {
   type Time,
 } from "lightweight-charts";
 import { toBar } from "@/lib/chart/bars";
-import { fetchKlines, fetchTickSize } from "@/lib/chart/api-client";
+import { fetchKlines, fetchOiHistory, fetchOiLive, fetchTickSize } from "@/lib/chart/api-client";
 import { CandleFeed, type FeedStatus } from "@/lib/chart/candle-feed";
+import { ChartPanes } from "@/lib/chart/chart-panes";
 import { tfMs } from "@/lib/chart/countdown";
 import type { LiveTicker } from "@/lib/chart/live-ticker";
+import { OiFeed } from "@/lib/chart/oi-feed";
+import type { OiUnit } from "@/lib/chart/oi-series";
 import { priceFormatFromTickSize } from "@/lib/chart/price-format";
 import { DOWN_COLOR, priceLineState, UP_COLOR } from "@/lib/chart/price-line";
 import { SeriesCache } from "@/lib/chart/series-cache";
+import type { VolumeUnit } from "@/lib/chart/volume-series";
 import { formatCrosshairTime, formatTickMark } from "@/lib/chart/time-format";
 import { defaultLogicalRange } from "@/lib/chart/viewport";
 import { DEFAULTS } from "@/config/defaults";
+import { OiLegend, VolumeLegend } from "@/components/chart/pane-legends";
 import { browserWsManager } from "@/lib/ws/browser-manager";
 import type { Candle, TF } from "@/lib/types";
 
 const COUNTDOWN_TICK_MS = 250;
+// Volume projection, pane legends and pane geometry; once a second would show the tail late
+const PANES_TICK_MS = 500;
 
 export interface CandleChartProps {
   symbol: string;
@@ -47,11 +54,37 @@ export function CandleChart({ symbol, tf, ticker, clockOffsetMs = 0, onStatus, o
   const priceLineRef = useRef<IPriceLine | null>(null);
   // The forming candle of the shown series; drives the price line colour and countdown
   const formingRef = useRef<Candle | null>(null);
+  const panesRef = useRef<ChartPanes | null>(null);
+  // The candles the chart shows now; the volume and OI panes are drawn from them
+  const shownRef = useRef<Candle[]>([]);
+  const [volumeUnit, setVolumeUnit] = useState<VolumeUnit>("usdt");
+  const [oiUnit, setOiUnit] = useState<OiUnit>("usdt");
+  const [volumeReadout, setVolumeReadout] = useState<{ value: number | null; sma: number | null }>({ value: null, sma: null });
+  // Top edges of the panes in px (comma separated), measured so the legends follow dragged separators
+  const [tops, setTops] = useState("0,0,0");
+  const drawVolumeRef = useRef<(full: boolean) => void>(() => {});
+  const renderOiRef = useRef<() => void>(() => {});
   const clockOffsetRef = useRef(clockOffsetMs);
   const refreshPriceLineRef = useRef<() => void>(() => {});
   const callbacks = useRef({ onStatus, onLastCandle, onData });
   // Candles of the timeframes the trader just left: switching back renders them at once (PRD §5)
   const [cache] = useState(() => new SeriesCache());
+
+  // Open interest of the shown symbol and timeframe (PRD §8); the 1m chart shows Binance's 5m series
+  const oiStepMs = tfMs(tf === "1m" ? "5m" : tf);
+  // The getters below read refs and the clock, but only when the feed polls (timers), never while rendering
+  /* eslint-disable react-hooks/refs, react-hooks/purity */
+  const oiFeed = useMemo(
+    () => new OiFeed({
+      symbol, candleMs: tfMs(tf), stepMs: oiStepMs,
+      fetchHistory: (endTime) => fetchOiHistory(symbol, tf, undefined, endTime),
+      fetchLive: () => fetchOiLive(symbol),
+      getPrice: () => ticker.snapshot().markPrice ?? ticker.snapshot().lastPrice ?? formingRef.current?.c ?? null,
+      now: () => Date.now() + clockOffsetRef.current,
+    }),
+    [symbol, tf, oiStepMs, ticker],
+  );
+  /* eslint-enable react-hooks/refs, react-hooks/purity */
 
   useEffect(() => {
     callbacks.current = { onStatus, onLastCandle, onData };
@@ -64,7 +97,7 @@ export function CandleChart({ symbol, tf, ticker, clockOffsetMs = 0, onStatus, o
     if (!container) return;
     const chart = createChart(container, {
       autoSize: true,
-      layout: { background: { color: "transparent" }, textColor: "#9aa0a6" },
+      layout: { background: { color: "transparent" }, textColor: "#9aa0a6", panes: { separatorColor: "#2a2e35" } },
       grid: { vertLines: { color: "#1f2328" }, horzLines: { color: "#1f2328" } },
       rightPriceScale: { borderColor: "#2a2e35" },
       timeScale: {
@@ -75,6 +108,7 @@ export function CandleChart({ symbol, tf, ticker, clockOffsetMs = 0, onStatus, o
       localization: { timeFormatter: (time: Time) => formatCrosshairTime(time as number) },
     });
     chartRef.current = chart;
+    panesRef.current = new ChartPanes(chart);
     seriesRef.current = chart.addSeries(CandlestickSeries, {
       upColor: UP_COLOR, downColor: DOWN_COLOR, wickUpColor: UP_COLOR, wickDownColor: DOWN_COLOR, borderVisible: false,
       // The native last-value line follows the kline; ours follows aggTrade and carries the countdown
@@ -83,10 +117,82 @@ export function CandleChart({ symbol, tf, ticker, clockOffsetMs = 0, onStatus, o
     return () => {
       chart.remove();
       chartRef.current = null;
+      panesRef.current = null;
       seriesRef.current = null;
       priceLineRef.current = null;
     };
   }, []);
+
+  // Volume pane: bars, SMA20 and the projection of the forming candle (PRD §8)
+  useEffect(() => {
+    const panes = panesRef.current;
+    const container = containerRef.current;
+    if (!panes || !container) return;
+    const draw = (full: boolean) => {
+      const candles = shownRef.current;
+      panes.setVolume(candles, { unit: volumeUnit, tfMs: tfMs(tf), nowMs: Date.now() + clockOffsetRef.current, full });
+      container.dataset.volumeBars = String(candles.length);
+      container.dataset.volumeUnit = volumeUnit;
+      container.dataset.volumeLast = String(panes.volumeReadout(candles, volumeUnit)?.value ?? "");
+    };
+    drawVolumeRef.current = draw;
+    draw(true);
+    // The projection grows with the clock even when no trade comes; legends and pane geometry follow here too
+    const timer = setInterval(() => {
+      draw(false);
+      const readout = panes.volumeReadout(shownRef.current, volumeUnit);
+      setVolumeReadout((prev) =>
+        prev.value === (readout?.value ?? null) && prev.sma === (readout?.sma ?? null)
+          ? prev : { value: readout?.value ?? null, sma: readout?.sma ?? null });
+      setTops(panes.tops(container).map(Math.round).join(","));
+      container.dataset.paneHeights = panes.heights().map(Math.round).join(",");
+    }, PANES_TICK_MS);
+    return () => {
+      clearInterval(timer);
+      drawVolumeRef.current = () => {};
+    };
+  }, [tf, volumeUnit]);
+
+  // OI pane: points of the feed laid on the candles; scrolling to the left edge of the loaded OI loads older ones
+  useEffect(() => {
+    const panes = panesRef.current;
+    const chart = chartRef.current;
+    const container = containerRef.current;
+    if (!panes || !chart || !container) return;
+    const candleMs = tfMs(tf);
+    const loadOlderIfNeeded = () => {
+      const range = chart.timeScale().getVisibleLogicalRange();
+      const candles = shownRef.current;
+      const oldest = oiFeed.snapshot().points[0];
+      if (!range || !oldest || candles.length === 0) return;
+      const left = candles[Math.min(candles.length - 1, Math.max(0, Math.floor(range.from)))];
+      if (left.t < oldest.t + DEFAULTS.chart.olderTriggerBars * candleMs) void oiFeed.loadOlder();
+    };
+    const render = () => {
+      const { points } = oiFeed.snapshot();
+      panes.setOi(points, shownRef.current, { unit: oiUnit, stepMs: oiStepMs, stepped: tf === "1m" });
+      container.dataset.oiPoints = String(points.length);
+      const last = points.at(-1);
+      container.dataset.oiLast = last ? String(oiUnit === "usdt" ? last.oiUsdt : last.oi) : "";
+      container.dataset.oiLastTime = last ? String(last.t) : "";
+      loadOlderIfNeeded();
+    };
+    renderOiRef.current = render;
+    render();
+    const off = oiFeed.subscribe(render);
+    chart.timeScale().subscribeVisibleLogicalRangeChange(loadOlderIfNeeded);
+    return () => {
+      off();
+      chart.timeScale().unsubscribeVisibleLogicalRangeChange(loadOlderIfNeeded);
+      renderOiRef.current = () => {};
+      panes.clearOi();
+    };
+  }, [oiFeed, oiUnit, oiStepMs, tf]);
+
+  useEffect(() => {
+    oiFeed.start();
+    return () => oiFeed.stop();
+  }, [oiFeed]);
 
   // Price line: positioned by the last trade, labelled with the countdown to the candle close
   useEffect(() => {
@@ -150,6 +256,9 @@ export function CandleChart({ symbol, tf, ticker, clockOffsetMs = 0, onStatus, o
     const timeScale = chart.timeScale();
     const show = (candles: Candle[], source: "cache" | "network") => {
       series.setData(candles.map(toBar));
+      shownRef.current = candles;
+      drawVolumeRef.current(true);
+      renderOiRef.current();
       container.dataset.bars = String(candles.length);
       container.dataset.key = `${symbol}|${tf}`;
       container.dataset.source = source;
@@ -169,6 +278,9 @@ export function CandleChart({ symbol, tf, ticker, clockOffsetMs = 0, onStatus, o
       setForming(last && Date.now() + clockOffsetRef.current < last.t + tfMs(tf) ? last : undefined);
     } else {
       series.setData([]);
+      shownRef.current = [];
+      drawVolumeRef.current(true);
+      renderOiRef.current();
       container.dataset.bars = "0";
       container.dataset.key = "";
       setForming(undefined);
@@ -199,6 +311,8 @@ export function CandleChart({ symbol, tf, ticker, clockOffsetMs = 0, onStatus, o
       onData: (at) => callbacks.current.onData?.(at),
       onUpdate: (candle) => {
         series.update(toBar(candle));
+        shownRef.current = feed.candles() ?? shownRef.current;
+        drawVolumeRef.current(false);
         container.dataset.bars = String(feed.candles()?.length ?? 0);
         setForming(candle);
         callbacks.current.onLastCandle?.(candle);
@@ -220,5 +334,12 @@ export function CandleChart({ symbol, tf, ticker, clockOffsetMs = 0, onStatus, o
     };
   }, [symbol, tf, cache]);
 
-  return <div ref={containerRef} className="h-full w-full" data-testid="candle-chart" />;
+  const [, volumeTop = 0, oiTop = 0] = tops.split(",").map(Number);
+  return (
+    <div className="relative h-full w-full">
+      <div ref={containerRef} className="h-full w-full" data-testid="candle-chart" />
+      <VolumeLegend top={volumeTop} unit={volumeUnit} onUnitChange={setVolumeUnit} value={volumeReadout.value} sma={volumeReadout.sma} />
+      <OiLegend top={oiTop} feed={oiFeed} unit={oiUnit} onUnitChange={setOiUnit} candleMs={tfMs(tf)} stepMs={oiStepMs} />
+    </div>
+  );
 }

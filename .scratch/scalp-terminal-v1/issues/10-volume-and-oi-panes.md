@@ -6,9 +6,9 @@ PRD: §8 «Объём», «Open Interest» (Binance part). Original task: T09.
 
 **Blocked by:** 05 Full chart
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Volume bars match Binance (fixture)
-- [ ] OI points sit under their candles with no shift (fixture test of the alignment rule)
-- [ ] Last OI point updates at least every 10 s
-- [ ] Projection formula unit-tested including the 25% floor
+- [x] Volume bars match Binance (fixture)
+- [x] OI points sit under their candles with no shift (fixture test of the alignment rule)
+- [x] Last OI point updates at least every 10 s
+- [x] Projection formula unit-tested including the 25% floor
