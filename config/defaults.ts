@@ -19,6 +19,16 @@ import type {
 type RatingWeights = RatingRow["components"];
 type ReversalWeights = Record<keyof ReversalComponents, number>;
 
+/** Size threshold = max(minUsdt, turnoverMult × average 1m turnover over the last turnoverAvgMin minutes). */
+export type TurnoverThreshold = {
+  minUsdt: number;
+  turnoverMult: number;
+  turnoverAvgMin: number;
+};
+
+// Shared by `fee` and `backtest.feeBps`, so one change keeps both in step
+const FEE = { takerBps: 5, makerBps: 2 } as const;
+
 export const DEFAULTS = {
   chart: {
     defaultTf: "5m" as TF,
@@ -76,6 +86,9 @@ export const DEFAULTS = {
 
   warmup: {
     limits: { "15m": 200, "5m": 300 } satisfies Partial<Record<TF, number>>,
+    // Warm-up REST requests use at most this share of the Binance weight limit (2400/min),
+    // so ~2000 weight for ~500 symbols spreads over about 3 minutes (§10.3)
+    maxWeightFrac: 0.5,
   },
 
   rating: {
@@ -134,30 +147,31 @@ export const DEFAULTS = {
     slBuffer: { atr: 0.25, ticks: 3, includeSpread: true },
     maxStopAtr: 2,
     minRrNet: { tp1: 1.0, tp2: 1.5 },
-    exitSplitPct: [50, 30, 20],
+    // Percent of the position closed at TP1 / TP2 / TP3
+    exitSplit: [50, 30, 20],
     timeStopBars: 6,
     maxOnDemandStreams: 20,
   },
 
   risk: { usdt: 10 },
 
-  fee: { takerBps: 5, makerBps: 2 },
+  fee: FEE,
 
   liq: {
-    // One side within 1 minute >= max(minUsdt, turnoverMult × avg 1m turnover over the last hour)
-    cascade: { minUsdt: 100_000, turnoverMult: 0.5, windowSec: 60, turnoverAvgMin: 60 },
+    // Liquidations of one side within windowSec reach the TurnoverThreshold
+    cascade: { minUsdt: 100_000, turnoverMult: 0.5, turnoverAvgMin: 60, windowSec: 60 },
   },
 
   rvol: { projectionMinFrac: 0.25 },
 
   funding: {
-    // funding8h = rate × normalizeToH / fundingIntervalHours
-    normalizeToH: 8,
-    defaultIntervalH: 8,
+    // funding8h = rate × toH / fundingIntervalHours; symbols missing from
+    // `fundingInfo` are treated as defaultIntervalH-hour symbols (§2)
+    normalize: { toH: 8, defaultIntervalH: 8 },
   },
 
   tape: {
-    // Print threshold = max(minUsdt, turnoverMult × avg 1m turnover over the last hour)
+    // Print threshold: minUsdt / turnoverMult / turnoverAvgMin form a TurnoverThreshold
     minUsdt: 10_000,
     turnoverMult: 0.1,
     turnoverAvgMin: 60,
@@ -171,6 +185,8 @@ export const DEFAULTS = {
   hints: {
     evalThrottleMs: 1000,
     maxVisible: 3,
+    // No `critical` entry on purpose: a critical hint stays until clicked or until its
+    // condition clears (§11)
     autoHideSec: { info: 15, warning: 30 } satisfies Partial<Record<Severity, number>>,
   },
 
@@ -184,8 +200,8 @@ export const DEFAULTS = {
       horizonBars: [6, 12, 24],
     },
     feeBps: {
-      takerTaker: { entry: 5, exit: 5 },
-      makerEntry: { entry: 2, exit: 5 },
+      takerTaker: { entry: FEE.takerBps, exit: FEE.takerBps },
+      makerEntry: { entry: FEE.makerBps, exit: FEE.takerBps },
     },
     // slippage = spreadMult × spread + plusBps; defaultBps when there is no spread history
     slippageBps: { spreadMult: 0.5, plusBps: 1, defaultBps: 3 },
@@ -214,12 +230,11 @@ export const DEFAULTS = {
     rangeAtr: 3,
     zoneWidthAtr: { min: 0.3, max: 1 },
     reaction: { minAtr: 1, withinBars: 5 },
-    minStrength: 3,
+    minZoneStrength: 3,
   },
 
   vwap: {
-    bandsSigma: [1, 2, 2.5],
+    // Band offsets in σ: ±1σ, ±2σ, ±2.5σ
+    bands: [1, 2, 2.5],
   },
 } as const;
-
-export type Defaults = typeof DEFAULTS;

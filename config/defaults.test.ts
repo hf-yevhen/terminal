@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { DEFAULTS } from "./defaults";
+import { DEFAULTS, type TurnoverThreshold } from "./defaults";
 
 const sum = (xs: readonly number[]) => xs.reduce((a, b) => a + b, 0);
 
@@ -9,7 +9,7 @@ describe("defaults (PRD App. B)", () => {
   });
 
   test("Trade Plan exit split covers the whole position (PRD §10.7)", () => {
-    expect(sum(DEFAULTS.reversal.exitSplitPct)).toBe(100);
+    expect(sum(DEFAULTS.reversal.exitSplit)).toBe(100);
   });
 
   test("NATR trapezoid corners are in ascending order (PRD §10.6)", () => {
@@ -24,5 +24,14 @@ describe("defaults (PRD App. B)", () => {
     expect(grid.kTp).toContain(kTp);
     expect(grid.kSl).toContain(kSl);
     expect(grid.horizonBars).toContain(horizonBars);
+  });
+
+  test("liquidation cascade and tape share one TurnoverThreshold shape (PRD §8)", () => {
+    const thresholds: TurnoverThreshold[] = [DEFAULTS.liq.cascade, DEFAULTS.tape];
+    for (const t of thresholds) {
+      expect(t.minUsdt).toBeGreaterThan(0);
+      expect(t.turnoverMult).toBeGreaterThan(0);
+      expect(t.turnoverAvgMin).toBeGreaterThan(0);
+    }
   });
 });
