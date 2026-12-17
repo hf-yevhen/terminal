@@ -8,9 +8,13 @@ PRD: §2 (REST, WebSocket routes), §3, §4, §5 «Загрузка и обно�
 
 **Blocked by:** 01 Scaffold, canonical types and defaults
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Page shows 1000 historical 5m candles plus a live last candle that updates from `@kline_5m` on the `/market` route
-- [ ] A candle closing during the history load is not lost (unit test on fixture)
-- [ ] Price axis precision follows tickSize; time is local via formatters, data stays UTC seconds
-- [ ] e2e: layout zones from §4 are present
+- [x] Page shows 1000 historical 5m candles plus a live last candle that updates from `@kline_5m` on the `/market` route
+- [x] A candle closing during the history load is not lost (unit test on fixture)
+- [x] Price axis precision follows tickSize; time is local via formatters, data stays UTC seconds
+- [x] e2e: layout zones from §4 are present
+
+## Comments
+
+- 2026-12-17 · Done on branch `t02-live-5m-chart`. typecheck, lint, unit tests, build and e2e are green; the live page was also checked against real Binance (1000 candles, header price moving, tickSize precision). The race test uses a real fixture where a 5m candle closes between the REST answer and the stream. Decisions are in `DECISIONS.md`.
