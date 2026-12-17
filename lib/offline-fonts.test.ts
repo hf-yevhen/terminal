@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 // `next dev` / `next build` start, which `FIXTURES=1` cannot intercept. Everything the UI renders
 // with has to come from the repo / node_modules.
 const ROOT = resolve(__dirname, "..");
-const SOURCE_DIRS = ["app", "components", "lib"];
+const SOURCE_DIRS = ["app", "components", "lib", "e2e", "scripts"];
 const FORBIDDEN = [/next\/font\/google/, /fonts\.googleapis\.com/, /fonts\.gstatic\.com/, /@import\s+url\(["']?https?:/];
 
 function sourceFiles(dir: string): string[] {
