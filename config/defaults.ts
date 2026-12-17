@@ -32,6 +32,8 @@ const FEE = { takerBps: 5, makerBps: 2 } as const;
 export const DEFAULTS = {
   chart: {
     defaultTf: "5m" as TF,
+    // Symbol shown on the very first start, before the trader has opened another (PRD §5)
+    defaultSymbol: "BTCUSDT",
     historyBars: 1000,
     // Default zoom (PRD §5): the last ~150 candles plus ≈12 bars of right offset for the book strip and Fibo labels
     visibleBars: 150,
@@ -41,6 +43,19 @@ export const DEFAULTS = {
     // PRD §5 step 5: scrolling left past this many bars from the oldest loaded candle loads more history
     olderTriggerBars: 50,
     olderPageBars: 500,
+    // Relative heights of the candle, volume and OI panes; the separators can be dragged (PRD §8)
+    panes: { stretch: [6, 2, 2] as readonly number[] },
+  },
+
+  // Open Interest pane (PRD §8)
+  oi: {
+    // `openInterestHist` returns at most 500 points a request and only the last 30 days exist
+    pageSize: 500,
+    historyDays: 30,
+    // `/fapi/v1/openInterest` poll of the active symbol
+    livePollSec: 10,
+    // Legend: change of OI over this many candles, in %
+    deltaCandles: [1, 3, 12] as const,
   },
 
   // Binance REST adapter (PRD §2)

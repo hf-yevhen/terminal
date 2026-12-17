@@ -3,6 +3,7 @@ import rest from "../fixtures/binance/klines-BTCUSDT-5m.json";
 import stream from "../fixtures/binance/kline-stream-BTCUSDT-5m.json";
 import { forceRealWebSocket } from "./support/real-websocket";
 import { parseKlineRows } from "../lib/exchange/binance/klines";
+import { mockSettings } from "./support/settings";
 
 const health = (over: object = {}) => ({
   rest: { status: "ok", retryAfterSec: 0, resumeAt: null },
@@ -18,6 +19,7 @@ const health = (over: object = {}) => ({
 async function mockBackend(page: Page, onSocket: (ws: WebSocketRoute, n: number) => void) {
   await forceRealWebSocket(page);
   const candles = parseKlineRows(rest.rows, rest.fetchedAt);
+  await mockSettings(page);
   await page.route("**/api/klines*", (route) => route.fulfill({ json: { candles } }));
   await page.route("**/api/symbols*", (route) =>
     route.fulfill({ json: { symbols: [{ symbol: "BTCUSDT", tickSize: "0.10", pricePrecision: 2 }] } }),
@@ -42,6 +44,7 @@ const sendFixtureEvents = (ws: WebSocketRoute) => {
 test("layout zones from PRD §4 are present", async ({ page }) => {
   await mockBackend(page, sendFixtureEvents);
   await page.goto("/");
+  await expect(page.getByTestId("symbol")).toBeVisible(); // the layout is replaced once the server settings have loaded
 
   const top = page.getByTestId("top-bar");
   await expect(top).toBeVisible();

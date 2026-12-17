@@ -1197,7 +1197,7 @@ export interface BacktestReport { runId: string; params: BacktestParams;
   warnings: string[]; }
 
 // Хранится в SQLite `settings` на сервере (единственный источник истины)
-export interface Settings { defaultTf: TF; favorites: string[];
+export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string[];
   fibOrientation: 'extension' | 'retracement'; fibAnchor: 'candle' | 'swingLeg';
   hints: Record<string, { enabled: boolean; sound: boolean; minSeverity: Severity }>;
   srWeights: RatingRow['components']; notify: { browser: boolean; telegram: boolean;

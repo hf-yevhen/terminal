@@ -37,4 +37,23 @@ describe("replayRest", () => {
     expect(replayRest(recording, "/fapi/v1/klines", { symbol: "ETHUSDT", interval: "5m", limit: "2" })).toBeNull();
     expect(replayRest(recording, "/fapi/v1/openInterest", { symbol: "BTCUSDT" })).toBeNull();
   });
+
+  it("serves openInterestHist by symbol and period, cut to `limit` and `endTime`", () => {
+    const point = (timestamp: number) => ({ sumOpenInterest: "1", sumOpenInterestValue: "2", timestamp });
+    const withOi: Recording = {
+      ...recording,
+      rest: [
+        ...recording.rest,
+        { type: "rest", t: 2, at: 1002, path: "/futures/data/openInterestHist",
+          params: { symbol: "BTCUSDT", period: "5m", limit: "500" },
+          status: 200, body: [point(300_000), point(600_000), point(900_000)] },
+      ],
+    };
+    const params = { symbol: "BTCUSDT", period: "5m", limit: "2" };
+    expect(replayRest(withOi, "/futures/data/openInterestHist", params)?.body)
+      .toEqual([point(600_000), point(900_000)]);
+    expect(replayRest(withOi, "/futures/data/openInterestHist", { ...params, endTime: "600000" })?.body)
+      .toEqual([point(300_000), point(600_000)]);
+    expect(replayRest(withOi, "/futures/data/openInterestHist", { ...params, period: "1h" })).toBeNull();
+  });
 });

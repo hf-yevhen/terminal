@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import rest from "../fixtures/binance/klines-BTCUSDT-5m.json";
 import { parseKlineRows } from "../lib/exchange/binance/klines";
 import { forceRealWebSocket } from "./support/real-websocket";
+import { mockSettings } from "./support/settings";
 
 const SYMBOLS = [
   { symbol: "BTCUSDT", tickSize: "0.10", turnover: 9e9, last: 100000.5, c24: 1.2 },
@@ -26,6 +27,7 @@ async function mockBackend(page: Page, opts: { symbols?: unknown; streamFails?: 
   await forceRealWebSocket(page);
   const candles = parseKlineRows(rest.rows, rest.fetchedAt);
   const klineSymbols: string[] = [];
+  await mockSettings(page);
   await page.route("**/api/klines*", (route) => {
     klineSymbols.push(new URL(route.request().url()).searchParams.get("symbol") ?? "");
     return route.fulfill({ json: { candles } });
