@@ -16,7 +16,7 @@ export async function GET(request: Request) {
   if (!result.ok) return result.error;
 
   try {
-    const candles = parseKlineRows(await result.response.json(), Date.now());
+    const candles = parseKlineRows(await result.response.json(), result.fetchedAt);
     return Response.json({ candles }, { headers: klinesWeightHeaders(limit) });
   } catch {
     return Response.json({ error: "unexpected klines format from Binance" }, { status: 502 });

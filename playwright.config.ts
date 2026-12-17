@@ -1,6 +1,6 @@
 import { defineConfig, devices } from "@playwright/test";
 
-const PORT = 3100;
+const PORT = Number(process.env.E2E_PORT ?? 3100);
 
 export default defineConfig({
   testDir: "./e2e",
@@ -23,10 +23,20 @@ export default defineConfig({
       },
     },
   ],
+  // e2e runs on recorded fixtures only (PRD §0 step 3): FIXTURES=1 answers REST and the stream
+  // from fixtures/recording.jsonl, and the exchange URLs point at a dead port as a tripwire.
+  // The server is never reused, because a plain dev server would silently hit the network.
   webServer: {
     command: `bun run dev --port ${PORT}`,
     url: `http://localhost:${PORT}`,
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: false,
     timeout: 120_000,
+    env: {
+      FIXTURES: "1",
+      FIXTURES_SPEED: "20",
+      BINANCE_REST: "http://127.0.0.1:9",
+      BINANCE_WS: "ws://127.0.0.1:9",
+      NEXT_PUBLIC_BINANCE_WS: "ws://127.0.0.1:9",
+    },
   },
 });

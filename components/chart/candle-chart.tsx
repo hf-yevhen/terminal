@@ -17,6 +17,7 @@ import { priceFormatFromTickSize } from "@/lib/chart/price-format";
 import { formatCrosshairTime, formatTickMark } from "@/lib/chart/time-format";
 import { defaultLogicalRange } from "@/lib/chart/viewport";
 import { DEFAULTS } from "@/config/defaults";
+import { createBrowserSocket } from "@/lib/fixtures/browser";
 import { BINANCE_WS } from "@/lib/exchange/binance/ws-endpoint";
 import { klineStreamUrl } from "@/lib/exchange/binance/kline-stream";
 import type { Candle, TF } from "@/lib/types";
@@ -98,7 +99,7 @@ export function CandleChart({ symbol, tf, onStatus, onLastCandle }: CandleChartP
     const feed = new CandleFeed({
       symbol, tf,
       streamUrl: klineStreamUrl(BINANCE_WS, symbol, tf),
-      createSocket: (url) => new WebSocket(url),
+      createSocket: createBrowserSocket,
       fetchHistory: () => fetchKlines(symbol, tf, DEFAULTS.chart.historyBars, controller.signal),
       onSnapshot: (candles) => {
         series.setData(candles.map(toBar));

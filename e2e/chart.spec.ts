@@ -1,20 +1,15 @@
+import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
-import rest from "../fixtures/binance/klines-BTCUSDT-5m.json";
-import stream from "../fixtures/binance/kline-stream-BTCUSDT-5m.json";
-import { parseKlineRows } from "../lib/exchange/binance/klines";
+import { parseRecording } from "../lib/fixtures/recording";
 
-// The page talks to our own /api and to the Binance /market stream. Both are replaced with
-// recorded fixtures so the layout test never depends on the network.
-test.beforeEach(async ({ page }) => {
-  const candles = parseKlineRows(rest.rows, rest.fetchedAt);
-  await page.route("**/api/klines*", (route) => route.fulfill({ json: { candles } }));
-  await page.route("**/api/symbols*", (route) =>
-    route.fulfill({ json: { symbols: [{ symbol: "BTCUSDT", tickSize: "0.10", pricePrecision: 2 }] } }),
-  );
-  await page.routeWebSocket(/fstream\.binance\.com\/market\/ws\/btcusdt@kline_5m/, (ws) => {
-    for (const event of stream.events) ws.send(JSON.stringify(event));
-  });
-});
+// No mocks here: the dev server runs with FIXTURES=1 (see playwright.config.ts), so /api/* and
+// the kline stream are answered by the recording in fixtures/recording.jsonl.
+const recording = parseRecording(readFileSync("fixtures/recording.jsonl", "utf8"));
+const streamCloses = new Set(
+  recording.ws.filter((e) => e.stream === "btcusdt@kline_5m")
+    // the header prints the number, not Binance's fixed-decimals text ("45300.50" -> "45300.5")
+    .map((e) => String(Number((e.data as { k: { c: string } }).k.c))),
+);
 
 test("layout zones from PRD §4 are present", async ({ page }) => {
   await page.goto("/");
@@ -36,13 +31,17 @@ test("layout zones from PRD §4 are present", async ({ page }) => {
   expect(scroll.h).toBeLessThanOrEqual(scroll.ih);
 });
 
-test("the chart renders history and the live last candle", async ({ page }) => {
+test("the chart renders history and follows the replayed live stream", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByTestId("connection")).toHaveText(/Связь есть/);
   await expect(page.getByTestId("candle-chart").locator("canvas").first()).toBeVisible();
-  // the last close of the fixture stream is the header price
-  const lastClose = Number(stream.events.at(-1)?.k.c);
-  await expect(page.getByTestId("last-price")).toHaveText(String(lastClose));
   // lightweight-charts keeps its attribution logo
   await expect(page.getByTestId("candle-chart").locator('a[href*="tradingview.com"]')).toHaveCount(1);
+
+  // the header price starts from the recorded history and then moves with the replayed stream
+  const price = page.getByTestId("last-price");
+  await expect(price).toHaveText(/^\d+(\.\d+)?$/);
+  const initial = await price.innerText();
+  await expect.poll(async () => price.innerText(), { timeout: 20_000 }).not.toBe(initial);
+  expect(streamCloses.has(await price.innerText())).toBe(true);
 });
