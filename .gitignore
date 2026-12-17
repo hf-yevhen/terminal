@@ -16,6 +16,7 @@
 # next.js
 /.next/
 /.next-*/
+/tsconfig.restart-*.json
 /out/
 
 # production

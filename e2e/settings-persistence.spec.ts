@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,9 +20,9 @@ function freePort(): Promise<number> {
   });
 }
 
-async function startServer(port: number, dbPath: string, distDir: string): Promise<ChildProcess> {
+async function startServer(port: number, dbPath: string, distDir: string, tsconfig: string): Promise<ChildProcess> {
   const child = spawn("bun", ["run", "dev", "--port", String(port)], {
-    env: { ...process.env, DB_PATH: dbPath, NEXT_DIST_DIR: distDir },
+    env: { ...process.env, DB_PATH: dbPath, NEXT_DIST_DIR: distDir, NEXT_TSCONFIG: tsconfig },
     stdio: "ignore",
     detached: true, // its own process group, so the whole tree can be stopped
   });
@@ -54,11 +54,13 @@ test("symbol, timeframe and a gear setting survive a server restart", async ({ p
   const dir = mkdtempSync(join(tmpdir(), "terminal-e2e-"));
   const dbPath = join(dir, "terminal.db");
   const distDir = `.next-e2e-${process.pid}`;
-  // `next dev` adds the build folder of every dev server it starts to tsconfig.json; put the file back afterwards
-  const tsconfig = readFileSync("tsconfig.json", "utf8");
+  // `next dev` adds its build folder to the tsconfig it reads; give it a copy so the real file does not change
+  // (a change would make Playwright's own dev server restart in the middle of the other tests)
+  const tsconfig = `tsconfig.restart-${process.pid}.json`;
+  copyFileSync("tsconfig.json", tsconfig);
   const port = await freePort();
   const origin = `http://localhost:${port}`;
-  let server = await startServer(port, dbPath, distDir);
+  let server = await startServer(port, dbPath, distDir, tsconfig);
   try {
     await mockBackend(page, { realSettings: true });
     await page.goto(origin);
@@ -85,7 +87,7 @@ test("symbol, timeframe and a gear setting survive a server restart", async ({ p
     }).toEqual(["ETHUSDT", "15m", 42, "retracement"]);
 
     await stopServer(server);
-    server = await startServer(port, dbPath, distDir);
+    server = await startServer(port, dbPath, distDir, tsconfig);
 
     // A fresh load; the dev client may also reload the old page by itself when it sees the server come back
     await page.goto(origin);
@@ -100,6 +102,6 @@ test("symbol, timeframe and a gear setting survive a server restart", async ({ p
     await stopServer(server);
     rmSync(dir, { recursive: true, force: true });
     rmSync(distDir, { recursive: true, force: true });
-    writeFileSync("tsconfig.json", tsconfig);
+    rmSync(tsconfig, { force: true });
   }
 });

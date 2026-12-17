@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { fetchTickSize } from "@/lib/chart/api-client";
 
 export interface SymbolInputProps {
@@ -13,18 +13,22 @@ export interface SymbolInputProps {
 export function SymbolInput({ onSelect }: SymbolInputProps) {
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const latest = useRef(0); // only the newest submit may select: a slow earlier check must not win
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     const symbol = text.trim().toUpperCase();
     if (!symbol) return;
+    const mine = ++latest.current;
     try {
-      if ((await fetchTickSize(symbol)) === null) {
+      const known = (await fetchTickSize(symbol)) !== null;
+      if (mine !== latest.current) return;
+      if (!known) {
         setError("нет такого символа");
         return;
       }
     } catch {
-      setError("не удалось проверить символ");
+      if (mine === latest.current) setError("не удалось проверить символ");
       return;
     }
     setError(null);

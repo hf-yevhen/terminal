@@ -48,9 +48,14 @@ export function useSettings(): UseSettings {
     setSaveError(null);
 
     queue.current = queue.current.then(() => saveSettings(patch)).catch((error: unknown) => {
-      // The server refused or is unreachable: show what is really stored
+      // The server refused or is unreachable: put back what was shown before, but only for keys that a later
+      // edit has not changed again (that edit is still queued and decides what the server ends up holding)
       if (current.current) {
-        current.current = { ...current.current, ...previous };
+        const restore: Partial<Settings> = {};
+        for (const key of Object.keys(patch) as (keyof Settings)[]) {
+          if (JSON.stringify(current.current[key]) === JSON.stringify(patch[key])) Object.assign(restore, { [key]: previous[key] });
+        }
+        current.current = { ...current.current, ...restore };
         setSettings(current.current);
       }
       setSaveError(error instanceof Error ? error.message : String(error));

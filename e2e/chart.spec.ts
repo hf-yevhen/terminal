@@ -40,6 +40,7 @@ const sendFixtureEvents = (ws: WebSocketRoute) => {
 test("layout zones from PRD §4 are present", async ({ page }) => {
   await mockBackend(page, sendFixtureEvents);
   await page.goto("/");
+  await expect(page.getByTestId("symbol")).toBeVisible(); // the layout is replaced once the server settings have loaded
 
   const top = page.getByTestId("top-bar");
   await expect(top).toBeVisible();

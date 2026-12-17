@@ -5,14 +5,15 @@ import type { Settings } from "@/lib/types";
 const tf = z.enum(["1m", "5m", "15m", "1h"]);
 const severity = z.enum(["info", "warning", "critical"]);
 const finite = z.number().finite();
+const symbol = z.string().regex(/^[A-Z0-9]{2,20}$/);
 
 // One schema per top-level key: the API replaces a key as a whole, and a stored value that stops
 // fitting its schema (an older version of the app wrote it) falls back to that key's default alone.
 // `satisfies` keeps this in step with the App. A `Settings` type.
 export const settingsSchema = {
   defaultTf: tf,
-  lastSymbol: z.string().regex(/^[A-Z0-9]{2,20}$/),
-  favorites: z.array(z.string().regex(/^[A-Z0-9]{2,20}$/)),
+  lastSymbol: symbol,
+  favorites: z.array(symbol),
   fibOrientation: z.enum(["extension", "retracement"]),
   fibAnchor: z.enum(["candle", "swingLeg"]),
   hints: z.record(z.string(), z.object({ enabled: z.boolean(), sound: z.boolean(), minSeverity: severity })),

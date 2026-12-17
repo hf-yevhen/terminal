@@ -71,3 +71,16 @@ test("a rejected save puts the old value back and reports the error", async () =
   await waitFor(() => expect(result.current.saveError).not.toBeNull());
   expect(result.current.settings?.riskUsdt).toBe(10);
 });
+
+test("a refused save does not undo a later edit of the same key", async () => {
+  fetchMock.mockReturnValueOnce(json(defaultSettings()));
+  const { result } = renderHook(() => useSettings());
+  await waitFor(() => expect(result.current.settings).not.toBeNull());
+
+  fetchMock.mockReturnValueOnce(json({ error: "invalid settings", issues: ["riskUsdt: no"] }, 400));
+  fetchMock.mockReturnValueOnce(json(defaultSettings()));
+  act(() => { result.current.update({ riskUsdt: 20 }); result.current.update({ riskUsdt: 30 }); });
+  await waitFor(() => expect(result.current.saveError).not.toBeNull());
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+  expect(result.current.settings?.riskUsdt).toBe(30);
+});
