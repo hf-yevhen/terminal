@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Candle, TF } from "@/lib/types";
+import type { Candle, OIPoint, TF } from "@/lib/types";
 
 const candle = z.object({
   t: z.number(), o: z.number(), h: z.number(), l: z.number(), c: z.number(), v: z.number(),
@@ -35,4 +35,24 @@ export async function fetchFundingInterval(symbol: string, signal?: AbortSignal)
   const res = await fetch(`/api/funding?${new URLSearchParams({ symbol })}`, { signal });
   if (!res.ok) throw new Error(`funding request failed: ${res.status}`);
   return fundingResponse.parse(await res.json()).intervalHours;
+}
+
+const oiPoints = z.object({ points: z.array(z.object({ t: z.number(), oi: z.number(), oiUsdt: z.number() })) });
+
+/** OI points aligned to the candles of `tf`: the latest page, or with `endTime` the one before it (`/api/oi`). */
+export async function fetchOiHistory(symbol: string, tf: TF, signal?: AbortSignal, endTime?: number): Promise<OIPoint[]> {
+  const params = new URLSearchParams({ symbol, tf });
+  if (endTime !== undefined) params.set("endTime", String(endTime));
+  const res = await fetch(`/api/oi?${params}`, { signal });
+  if (!res.ok) throw new Error(`open interest request failed: ${res.status}`);
+  return oiPoints.parse(await res.json()).points;
+}
+
+const oiLive = z.object({ oi: z.number() });
+
+/** Current open interest of a symbol in coins (`/api/oi/live`). */
+export async function fetchOiLive(symbol: string, signal?: AbortSignal): Promise<{ oi: number }> {
+  const res = await fetch(`/api/oi/live?${new URLSearchParams({ symbol })}`, { signal });
+  if (!res.ok) throw new Error(`live open interest request failed: ${res.status}`);
+  return oiLive.parse(await res.json());
 }
