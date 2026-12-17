@@ -17,8 +17,7 @@ import { priceFormatFromTickSize } from "@/lib/chart/price-format";
 import { formatCrosshairTime, formatTickMark } from "@/lib/chart/time-format";
 import { defaultLogicalRange } from "@/lib/chart/viewport";
 import { DEFAULTS } from "@/config/defaults";
-import { BINANCE_WS } from "@/lib/exchange/binance/ws-endpoint";
-import { klineStreamUrl } from "@/lib/exchange/binance/kline-stream";
+import { browserWsManager } from "@/lib/ws/browser-manager";
 import type { Candle, TF } from "@/lib/types";
 
 const UP = "#26a69a";
@@ -34,16 +33,18 @@ export interface CandleChartProps {
   tf: TF;
   onStatus?: (status: FeedStatus) => void;
   onLastCandle?: (candle: Candle) => void;
+  /** Called with the arrival time of every live kline event. */
+  onData?: (at: number) => void;
 }
 
-export function CandleChart({ symbol, tf, onStatus, onLastCandle }: CandleChartProps) {
+export function CandleChart({ symbol, tf, onStatus, onLastCandle, onData }: CandleChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
-  const callbacks = useRef({ onStatus, onLastCandle });
+  const callbacks = useRef({ onStatus, onLastCandle, onData });
 
   useEffect(() => {
-    callbacks.current = { onStatus, onLastCandle };
+    callbacks.current = { onStatus, onLastCandle, onData };
   });
 
   // One chart instance for the lifetime of the component; attribution logo stays on (PRD §0)
@@ -97,15 +98,17 @@ export function CandleChart({ symbol, tf, onStatus, onLastCandle }: CandleChartP
     series.setData([]);
     const feed = new CandleFeed({
       symbol, tf,
-      streamUrl: klineStreamUrl(BINANCE_WS, symbol, tf),
-      createSocket: (url) => new WebSocket(url),
-      fetchHistory: () => fetchKlines(symbol, tf, DEFAULTS.chart.historyBars, controller.signal),
+      stream: browserWsManager(),
+      fetchHistory: (limit) => fetchKlines(symbol, tf, limit, controller.signal),
       onSnapshot: (candles) => {
         series.setData(candles.map(toBar));
         chart.timeScale().setVisibleLogicalRange(defaultLogicalRange(candles.length));
         const last = candles[candles.length - 1];
         if (last) callbacks.current.onLastCandle?.(last);
       },
+      // Gap repair after a reconnect: new data, but the trader's zoom and scroll stay as they are
+      onRepair: (candles) => series.setData(candles.map(toBar)),
+      onData: (at) => callbacks.current.onData?.(at),
       onUpdate: (candle) => {
         series.update(toBar(candle));
         callbacks.current.onLastCandle?.(candle);

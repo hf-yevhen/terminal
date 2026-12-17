@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { Candle } from "@/lib/types";
-import { mergeHistoryWithBuffer, upsertCandle } from "./merge-candles";
+import { mergeHistoryWithBuffer, mergeRepair, upsertCandle } from "./merge-candles";
 
 const STEP = 300_000;
 const candle = (i: number, over: Partial<Candle> = {}): Candle => ({
@@ -77,5 +77,34 @@ describe("upsertCandle", () => {
     const series = [candle(0)];
     upsertCandle(series, candle(1));
     expect(series).toHaveLength(1);
+  });
+});
+
+describe("mergeRepair (reconnect gap, PRD §5 step 6)", () => {
+  test("fills the candles missed while the connection was down", () => {
+    const series = [candle(0), candle(1), candle(2, { closed: false })];
+    // candles 2..4 happened during the outage; REST knows them, the live event for candle 5 came after
+    const recent = [candle(1), candle(2), candle(3), candle(4, { closed: false })];
+    const merged = mergeRepair(series, recent, []);
+    expect(merged.map((c) => c.t)).toEqual([0, 1, 2, 3, 4].map((i) => candle(i).t));
+    expect(merged[2].closed).toBe(true);
+  });
+
+  test("events that arrived during the repair request win over REST", () => {
+    const series = [candle(0), candle(1, { closed: false })];
+    const recent = [candle(0), candle(1, { closed: false, c: 11 })];
+    const live = candle(1, { closed: false, c: 14 });
+    expect(mergeRepair(series, recent, [live])[1].c).toBe(14);
+  });
+
+  test("keeps older candles that the 50-candle window no longer covers", () => {
+    const series = [candle(0), candle(1), candle(2)];
+    const merged = mergeRepair(series, [candle(2), candle(3)], []);
+    expect(merged.map((c) => c.t)).toEqual([0, 1, 2, 3].map((i) => candle(i).t));
+  });
+
+  test("a closed candle is never replaced by an unclosed one", () => {
+    const series = [candle(0, { closed: true, c: 12 })];
+    expect(mergeRepair(series, [candle(0, { closed: false, c: 99 })], [])[0].c).toBe(12);
   });
 });

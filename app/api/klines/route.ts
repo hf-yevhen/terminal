@@ -1,4 +1,4 @@
-import { klinesQuery, parseKlineRows } from "@/lib/exchange/binance/klines";
+import { klinesQuery, klinesWeight, parseKlineRows } from "@/lib/exchange/binance/klines";
 import { fetchBinance, klinesWeightHeaders } from "@/lib/exchange/binance/rest";
 
 // Proxy of GET /fapi/v1/klines with validation on both sides (PRD §2, §3)
@@ -12,7 +12,7 @@ export async function GET(request: Request) {
   const result = await fetchBinance("/fapi/v1/klines", {
     symbol, interval: tf, limit: String(limit),
     ...(endTime !== undefined && { endTime: String(endTime) }),
-  });
+  }, { weight: klinesWeight(limit) });
   if (!result.ok) return result.error;
 
   try {

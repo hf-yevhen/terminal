@@ -43,6 +43,15 @@ export const DEFAULTS = {
     exchangeInfoCacheMin: 60,
     // Back-off after HTTP 429/418 when Binance sends no Retry-After
     defaultBackoffSec: 60,
+    // Binance IP limits (PRD §2): `exchangeInfo.rateLimits` overrides these at runtime
+    weightLimit1m: 2400,
+    // `/futures/data/*` weighs 0 but has its own cap: 1000 requests per 5 minutes
+    futuresData: { limit: 1000, windowSec: 300 },
+    // Ban length when a 418 carries no Retry-After (Binance bans start at 2 minutes)
+    banDefaultSec: 120,
+    // Exchange clock offset via /fapi/v1/time (PRD §2); warn above clockWarnMs
+    clockSyncMin: 10,
+    clockWarnMs: 1000,
   },
 
   book: {
@@ -230,6 +239,20 @@ export const DEFAULTS = {
   ws: {
     staleSec: 5,
     reconnectBackoffMs: { initial: 1000, factor: 2, max: 30_000, jitterFrac: 0.2 },
+    // PRD §15 «Надёжность» and §2: no message for watchdogSec → the connection is dead
+    watchdogSec: 20,
+    // Probe a quiet connection after this long, so a calm stream is not mistaken for a dead one
+    idleProbeSec: 10,
+    // Binance Futures allows 10 incoming messages per second per connection
+    maxMessagesPerSec: 10,
+    // Streams per SUBSCRIBE/UNSUBSCRIBE message
+    subscribeChunk: 100,
+    // Binance drops a connection after 24 h; reconnect on purpose before that
+    plannedReconnectH: 23,
+    // Consecutive failed attempts after which the connection counts as down (red indicator)
+    downAfterAttempts: 5,
+    // Candles reloaded after a reconnect to close the gap (PRD §5 step 6)
+    resyncCandles: 50,
   },
 
   levels: {

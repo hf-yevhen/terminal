@@ -1,4 +1,5 @@
 import { DEFAULTS } from "@/config/defaults";
+import { parseRateLimits, restLimiter } from "@/lib/exchange/binance/rate-limiter";
 import { fetchBinance } from "@/lib/exchange/binance/rest";
 import { parseExchangeInfo, type SymbolInfo } from "@/lib/exchange/binance/symbols";
 
@@ -14,7 +15,9 @@ export async function GET(request: Request) {
     const result = await fetchBinance("/fapi/v1/exchangeInfo", {});
     if (!result.ok) return result.error;
     try {
-      cache = { at: Date.now(), symbols: parseExchangeInfo(await result.response.json()) };
+      const raw: unknown = await result.response.json();
+      restLimiter.configure(parseRateLimits(raw)); // the weight limit comes from exchangeInfo (PRD §2)
+      cache = { at: Date.now(), symbols: parseExchangeInfo(raw) };
     } catch {
       return Response.json({ error: "unexpected exchangeInfo format from Binance" }, { status: 502 });
     }
