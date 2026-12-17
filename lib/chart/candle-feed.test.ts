@@ -225,6 +225,33 @@ describe("resilience (PRD §5 step 6, §15)", () => {
     expect(log.repairs).toHaveLength(1);
   });
 
+  test("a second outage during a repair triggers another repair", async () => {
+    vi.setSystemTime(T0 + 60_000);
+    const m = market(T0 - 100 * STEP);
+    let release!: () => void;
+    let slow = false;
+    const fetchHistory = vi.fn(async (limit: number) => {
+      const candles = m.restCandles(limit);
+      if (slow && limit === 50) await new Promise<void>((r) => (release = r));
+      return candles;
+    });
+    const { log, feed } = setup(fetchHistory);
+    feed.start();
+    await advance(100);
+
+    slow = true;
+    server.dropAll();
+    await advance(2000); // first repair request is now hanging
+    server.dropAll(); // second outage while it is in flight
+    await advance(3000);
+    slow = false;
+    release();
+    await advance(100);
+    const repairCalls = fetchHistory.mock.calls.filter(([l]) => l === 50).length;
+    expect(repairCalls).toBe(2);
+    expect(log.statuses.at(-1)).toBe("live");
+  });
+
   test("events during the repair request are kept", async () => {
     vi.setSystemTime(T0 + 60_000);
     const m = market(T0 - 100 * STEP);

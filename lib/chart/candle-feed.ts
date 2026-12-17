@@ -42,6 +42,7 @@ export class CandleFeed {
   private series: Candle[] | null = null;
   private repairing = false;
   private repairAfterSnapshot = false;
+  private repairAgain = false;
   private historyFailed = false;
   private stopped = false;
   private status: FeedStatus | null = null;
@@ -126,7 +127,10 @@ export class CandleFeed {
       this.repairAfterSnapshot = true;
       return;
     }
-    if (this.repairing) return;
+    if (this.repairing) {
+      this.repairAgain = true; // another outage while a repair runs: its request may predate the gap
+      return;
+    }
     this.repairAfterSnapshot = false;
     this.repairing = true;
     this.buffer.clear();
@@ -137,6 +141,10 @@ export class CandleFeed {
       this.buffer.clear();
       this.repairing = false;
       this.opts.onRepair(this.series);
+      if (this.repairAgain) {
+        this.repairAgain = false;
+        this.startRepair();
+      }
       this.emitStatus();
     });
   }

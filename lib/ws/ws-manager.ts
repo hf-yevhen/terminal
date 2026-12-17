@@ -59,6 +59,8 @@ interface Route {
   /** Streams the current socket has been told to subscribe to. */
   onServer: Set<string>;
   attempt: number;
+  /** Set by a lost connection, cleared by the next data message; makes the next open count as a reconnect. */
+  failedSinceData: boolean;
   connectedBefore: boolean;
   lastMessageAt: number | null;
   /** Outgoing messages waiting for a free slot in the per-second budget. */
@@ -149,7 +151,7 @@ export class WsManager {
     if (!r) {
       r = {
         route, status: "idle", socket: null, streams: new Map(), listeners: new Set(), onServer: new Set(),
-        attempt: 0, connectedBefore: false, lastMessageAt: null, queue: [], sentAt: [], nextId: 1,
+        attempt: 0, failedSinceData: false, connectedBefore: false, lastMessageAt: null, queue: [], sentAt: [], nextId: 1,
         reconnectTimer: null, syncTimer: null, sendTimer: null, watchdogTimer: null, probeTimer: null, plannedTimer: null,
       };
       this.routes.set(route, r);
@@ -176,8 +178,16 @@ export class WsManager {
   }
 
   private connect(r: Route): void {
-    this.setStatus(r, r.connectedBefore || r.attempt > 0 ? "reconnecting" : "connecting");
-    const socket = this.opts.createSocket(`${this.opts.baseUrl.replace(/\/$/, "")}/${r.route}/ws`);
+    // A route that is down stays down (red) until a socket actually opens
+    if (r.status !== "down") this.setStatus(r, r.connectedBefore || r.attempt > 0 ? "reconnecting" : "connecting");
+    let socket: WsSocket;
+    try {
+      socket = this.opts.createSocket(`${this.opts.baseUrl.replace(/\/$/, "")}/${r.route}/ws`);
+    } catch (error) {
+      this.log.warn("ws: cannot create socket", { route: r.route, error: String(error) });
+      this.scheduleReconnect(r, "create-failed");
+      return;
+    }
     r.socket = socket;
     socket.onopen = () => this.handleOpen(r, socket);
     socket.onmessage = (ev) => this.handleMessage(r, ev.data);
@@ -187,7 +197,8 @@ export class WsManager {
 
   private handleOpen(r: Route, socket: WsSocket): void {
     if (r.socket !== socket) return;
-    const reconnect = r.connectedBefore;
+    // A first open that only succeeded after failed attempts also needs the gap repair
+    const reconnect = r.connectedBefore || r.failedSinceData;
     r.connectedBefore = true;
     r.onServer = new Set();
     this.setStatus(r, "open");
@@ -199,7 +210,6 @@ export class WsManager {
 
   private handleMessage(r: Route, data: unknown): void {
     r.lastMessageAt = Date.now();
-    r.attempt = 0;
     this.armLiveness(r);
     let message: unknown;
     try {
@@ -212,6 +222,9 @@ export class WsManager {
       if ("error" in message) this.log.warn("ws: command rejected", { route: r.route, reply: message });
       return;
     }
+    // Only data proves the connection is healthy; a bare reply can precede an immediate drop
+    r.attempt = 0;
+    r.failedSinceData = false;
     for (const listener of r.listeners) {
       try {
         listener(message);
@@ -225,7 +238,12 @@ export class WsManager {
   private handleLost(r: Route, socket: WsSocket, reason: string): void {
     if (r.socket !== socket) return;
     this.detach(r);
+    this.scheduleReconnect(r, reason);
+  }
+
+  private scheduleReconnect(r: Route, reason: string): void {
     if (r.streams.size === 0) return this.goIdle(r);
+    r.failedSinceData = true;
     const delay = backoffDelayMs(r.attempt, this.random);
     r.attempt += 1;
     this.log.info("ws: connection lost", { route: r.route, reason, retryInMs: delay });

@@ -221,6 +221,61 @@ describe("WsManager hardening", () => {
   });
 });
 
+describe("WsManager review fixes", () => {
+  test("a route that is down stays down (red) between retries instead of flickering", async () => {
+    const { manager, statuses } = setup();
+    manager.subscribe("market", ["btcusdt@kline_5m"], () => {});
+    await advance(100);
+    server.refusing = true;
+    server.dropAll();
+    await advance(60_000);
+    expect(manager.getStatus("market")).toBe("down");
+    const from = statuses.lastIndexOf("market:down");
+    await advance(120_000);
+    expect(statuses.slice(from)).toEqual(["market:down"]);
+  });
+
+  test("a first connection that only succeeds after failed attempts still counts as a reconnect", async () => {
+    const { manager } = setup();
+    server.refusing = true;
+    const reconnected: string[] = [];
+    manager.onReconnected((r) => reconnected.push(r));
+    manager.subscribe("market", ["btcusdt@kline_5m"], () => {});
+    await advance(3500); // two refused attempts
+    server.refusing = false;
+    await advance(10_000);
+    expect(manager.getStatus("market")).toBe("open");
+    expect(reconnected).toEqual(["market"]);
+  });
+
+  test("a socket that cannot even be created is retried, not left stuck", async () => {
+    let calls = 0;
+    const manager = new WsManager({
+      baseUrl: "wss://fake.test", log: quietLog, random: () => 0.5,
+      createSocket: (url) => {
+        if (calls++ === 0) throw new Error("bad url");
+        return server.createSocket(url);
+      },
+    });
+    manager.subscribe("market", ["btcusdt@kline_5m"], () => {});
+    await advance(5000);
+    expect(manager.getStatus("market")).toBe("open");
+  });
+
+  test("backoff is not reset by a mere command reply, only by data", async () => {
+    const { manager } = setup();
+    manager.subscribe("market", ["btcusdt@kline_5m"], () => {});
+    await advance(100); // the SUBSCRIBE ack arrives
+    server.dropAll();
+    await advance(1200); // attempt 0: 1 s
+    server.dropAll(); // dies again right after the ack
+    await advance(1500); // had the ack reset the backoff this would already retry after 1 s
+    expect(manager.getStatus("market")).toBe("reconnecting");
+    await advance(1000); // attempt 1: 2 s
+    expect(manager.getStatus("market")).toBe("open");
+  });
+});
+
 describe("backoffDelayMs (PRD §15)", () => {
   const noJitter = () => 0.5;
   test("doubles from 1 s up to 30 s", () => {
