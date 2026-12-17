@@ -1,15 +1,19 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 
-const geistSans = Geist({
+// Geist ships in the `geist` package (variable woff2, latin + cyrillic), so dev, build and e2e never fetch a font.
+// The variable names stay the ones globals.css reads.
+const geistSans = localFont({
   variable: "--font-sans",
-  subsets: ["latin", "cyrillic"],
+  src: "../node_modules/geist/dist/fonts/geist-sans/Geist-Variable.woff2",
+  weight: "100 900",
 });
 
-const geistMono = Geist_Mono({
+const geistMono = localFont({
   variable: "--font-geist-mono",
-  subsets: ["latin", "cyrillic"],
+  src: "../node_modules/geist/dist/fonts/geist-mono/GeistMono-Variable.woff2",
+  weight: "100 900",
 });
 
 export const metadata: Metadata = {
