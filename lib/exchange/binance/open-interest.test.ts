@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
-import fixture from "@/fixtures/binance/open-interest-BTCUSDT-5m.json";import {
+import recorded from "@/fixtures/binance/oi-alignment-BTCUSDT.json";
+import {
   alignOiTimestamp, oiHistQuery, oiPeriod, parseOpenInterest, parseOiHistRows,
 } from "./open-interest";
 
@@ -80,28 +81,65 @@ describe("/api/oi query", () => {
   });
 });
 
-describe("alignment against the live point at a candle boundary (fixture)", () => {
-  // fixtures/binance/open-interest-BTCUSDT-5m.json: openInterestHist as sent, and /fapi/v1/openInterest
-  // sampled within 12 s of two 5-minute boundaries
-  const FIVE = 5 * MIN;
-  const points = parseOiHistRows(fixture.hist, FIVE);
-  const liveNear = (boundary: number) =>
-    fixture.live.filter((s) => Math.abs(s.time - boundary) <= 3_000).map((s) => Number(s.openInterest));
+// fixtures/binance/oi-alignment-BTCUSDT.json, recorded live by `bun scripts/record-oi.ts alignment`:
+// /fapi/v1/openInterest once a second for 11 minutes around a 15-minute boundary, then openInterestHist
+// 5m and 15m as sent. Three 5-minute boundaries lie in the window, one of them a 15-minute one.
+//
+// What the data can prove: the live endpoint is a cache that refreshes about every 4 s and answers 0-9 s
+// after its own `time`, and BTC's OI moves about 1 coin per refresh. So a point stamped B is compared with
+// the live snapshots taken within SNAPSHOT_WINDOW of B (by the exchange's `time`, not ours), never with
+// one exact second, and «no shift» means: right period, not one period off. Nothing finer is claimed.
+describe("alignment against live OI around real boundaries (fixture)", () => {
+  const SNAPSHOT_WINDOW = 15_000;
+  const snapshots = [...new Map(recorded.live.map((s) => [s.time, { time: s.time, oi: Number(s.openInterest) }])).values()];
+  /** Smallest distance in coins from `oi` to a live snapshot taken within the window around `boundary`. */
+  const gapAt = (boundary: number, oi: number) =>
+    Math.min(...snapshots.filter((s) => Math.abs(s.time - boundary) <= SNAPSHOT_WINDOW).map((s) => Math.abs(s.oi - oi)));
 
-  test.each(fixture.boundaries)("the point stamped %i is the OI at that moment, i.e. at the close of the candle before it", (boundary) => {
-    const point = points.find((p) => p.t === boundary - FIVE);
-    const neighbours = [points.find((p) => p.t === boundary - 2 * FIVE), points.find((p) => p.t === boundary)];
-    const samples = liveNear(boundary);
-    expect(point).toBeDefined();
-    expect(samples.length).toBeGreaterThan(0);
-    const gap = (oi: number) => Math.min(...samples.map((s) => Math.abs(s - oi)));
-    // Within 0.01% of the live value at the boundary, and far closer than the points of the next or previous candle
-    expect(gap(point!.oi) / samples[0]).toBeLessThan(1e-4);
-    for (const other of neighbours) if (other) expect(gap(other.oi)).toBeGreaterThan(5 * gap(point!.oi));
+  const series = [
+    { name: "5m chart", rows: recorded.hist5m.rows, candleMs: 5 * MIN, stepMs: 5 * MIN, boundaries: recorded.boundaries5m },
+    { name: "15m chart", rows: recorded.hist15m.rows, candleMs: 15 * MIN, stepMs: 15 * MIN, boundaries: recorded.boundaries15m },
+    // the 1m chart shows the 5m series: a 5m row lands on the 1m candle that closes at its stamp
+    { name: "1m chart (5m series, stepped)", rows: recorded.hist5m.rows, candleMs: MIN, stepMs: 5 * MIN, boundaries: recorded.boundaries5m },
+  ];
+
+  test("the recording covers three 5-minute boundaries, one of them a 15-minute one, with live samples on both sides", () => {
+    expect(recorded.boundaries5m).toHaveLength(3);
+    expect(recorded.boundaries15m).toHaveLength(1);
+    expect(snapshots.length).toBeGreaterThan(150);
+    for (const b of recorded.boundaries5m) {
+      expect(snapshots.some((s) => s.time < b && b - s.time <= SNAPSHOT_WINDOW)).toBe(true);
+      expect(snapshots.some((s) => s.time > b && s.time - b <= SNAPSHOT_WINDOW)).toBe(true);
+    }
   });
 
-  test("the aligned series is a gapless 5m grid that ends at the last stamped point", () => {
-    points.forEach((p, i) => { if (i > 0) expect(p.t - points[i - 1].t).toBe(FIVE); });
-    expect(points.at(-1)!.t).toBe(fixture.hist.at(-1)!.timestamp - FIVE);
+  describe.each(series)("$name", ({ rows, candleMs, stepMs, boundaries }) => {
+    const points = parseOiHistRows(rows, candleMs);
+
+    test.each(boundaries)("the row stamped %i sits on the candle that closes then and equals the live OI at that moment", (boundary) => {
+      const point = points.find((p) => p.t === boundary - candleMs);
+      expect(point).toBeDefined();
+      // as sent by Binance: the live value at the boundary, to a few coins out of ~115 000 (measured: <= 4.1)
+      expect(gapAt(boundary, point!.oi) / point!.oi).toBeLessThan(1e-4);
+      // not under the candle that opens at the boundary
+      expect(points.find((p) => p.t === boundary)?.oi).not.toBe(point!.oi);
+      // and far closer to the live value than the rows of the periods around it (measured: at least 8 times)
+      const gap = gapAt(boundary, point!.oi);
+      const neighbours = points.filter((p) => Math.abs(p.t - point!.t) === stepMs);
+      expect(neighbours.length).toBeGreaterThan(0);
+      for (const other of neighbours) expect(gapAt(boundary, other.oi)).toBeGreaterThan(5 * gap);
+    });
+
+    test("the aligned series has no gaps and ends on the newest published period", () => {
+      points.forEach((p, i) => { if (i > 0) expect(p.t - points[i - 1].t).toBe(stepMs); });
+      expect(points.at(-1)!.t).toBe(rows.at(-1)!.timestamp - candleMs);
+    });
+  });
+
+  test("at the shared 15-minute boundary the 5m and 15m rows are one snapshot", () => {
+    const [boundary] = recorded.boundaries15m;
+    const at = (rows: { timestamp: number; sumOpenInterest: string }[]) => rows.find((r) => r.timestamp === boundary)?.sumOpenInterest;
+    expect(at(recorded.hist15m.rows)).toBeDefined();
+    expect(at(recorded.hist15m.rows)).toBe(at(recorded.hist5m.rows));
   });
 });
