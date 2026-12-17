@@ -1,10 +1,17 @@
 import { fixtureRest, fixturesEnabled } from "@/lib/fixtures/server";
 import { BINANCE_REST } from "./endpoints";
 import { klinesWeight } from "./klines";
-import { weightTracker } from "./weight";
+import { RestBannedError, restLimiter, type RestLimiter } from "./rate-limiter";
 
 /** `fetchedAt` is the "now" of the answer: the receive time, or the recording's time in FIXTURES mode. */
 export type BinanceResult = { ok: true; response: Response; fetchedAt: number } | { ok: false; error: Response };
+
+export interface FetchBinanceOptions {
+  /** Request weight on Binance's scale (default 1); `/futures/data/*` always weighs 0. */
+  weight?: number;
+  /** For tests; defaults to the process-wide limiter. */
+  limiter?: RestLimiter;
+}
 
 const rateLimited = (status: 429 | 418, retryAfterSec: number): Response =>
   Response.json(
@@ -13,14 +20,29 @@ const rateLimited = (status: 429 | 418, retryAfterSec: number): Response =>
   );
 
 /**
- * One GET to Binance REST for our route handlers (PRD §2): honours the back-off window, tracks
- * the used weight, and turns 429/418 (kept apart: 418 is an IP ban), network and other upstream
- * failures into ready-made error responses.
+ * One GET to Binance REST for our route handlers (PRD §2, §15): goes through the rate limiter
+ * (weight bucket, `/futures/data/*` counter, used-weight tracking), keeps 429 (pause) and 418
+ * (IP ban, REST stopped) apart, and turns network and other upstream failures into ready-made
+ * error responses. While the limiter is paused or banned the handler answers at once with
+ * `Retry-After` instead of hanging; background workers call `restLimiter.acquire` and wait.
  */
-export async function fetchBinance(path: string, params: Record<string, string>): Promise<BinanceResult> {
+export async function fetchBinance(
+  path: string,
+  params: Record<string, string>,
+  { weight = 1, limiter = restLimiter }: FetchBinanceOptions = {},
+): Promise<BinanceResult> {
   if (fixturesEnabled()) return fetchFromFixtures(path, params);
-  if (weightTracker.isBlocked(Date.now())) {
-    return { ok: false, error: rateLimited(429, weightTracker.retryAfterSec(Date.now())) };
+  const stopped = limiter.state();
+  if (stopped.status !== "ok") {
+    return { ok: false, error: rateLimited(stopped.status === "banned" ? 418 : 429, stopped.retryAfterSec) };
+  }
+
+  const futuresData = path.startsWith("/futures/data/");
+  try {
+    await limiter.acquire(futuresData ? 0 : weight, futuresData ? "futuresData" : "weighted");
+  } catch (error) {
+    if (error instanceof RestBannedError) return { ok: false, error: rateLimited(418, error.retryAfterSec) };
+    throw error;
   }
 
   const url = new URL(path, BINANCE_REST);
@@ -32,13 +54,12 @@ export async function fetchBinance(path: string, params: Record<string, string>)
   } catch {
     return { ok: false, error: Response.json({ error: "Binance is unreachable" }, { status: 502 }) };
   }
-  weightTracker.record(upstream.headers);
+  limiter.recordResponse(upstream.headers);
 
   if (upstream.status === 429 || upstream.status === 418) {
     const retryAfter = Number(upstream.headers.get("retry-after"));
-    const now = Date.now();
-    weightTracker.blockFor(Number.isFinite(retryAfter) ? retryAfter : null, now);
-    return { ok: false, error: rateLimited(upstream.status, weightTracker.retryAfterSec(now)) };
+    limiter.onRateLimited(upstream.status, Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : null);
+    return { ok: false, error: rateLimited(upstream.status, limiter.state().retryAfterSec) };
   }
   if (!upstream.ok) {
     return {
@@ -66,6 +87,6 @@ function fetchFromFixtures(path: string, params: Record<string, string>): Binanc
 export function klinesWeightHeaders(limit: number): Record<string, string> {
   return {
     "X-Request-Weight": String(klinesWeight(limit)),
-    "X-Used-Weight-1m": String(weightTracker.usedWeight1m),
+    "X-Used-Weight-1m": String(restLimiter.state().usedWeight1m),
   };
 }

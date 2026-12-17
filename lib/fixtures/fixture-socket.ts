@@ -1,16 +1,8 @@
-import type { SocketLike } from "@/lib/chart/candle-feed";
+import type { WsSocket } from "@/lib/ws/ws-manager";
 import { resolveSpeed } from "./player";
 
-/** Stream name of a Binance WebSocket URL: `.../ws/<stream>` or `.../stream?streams=<stream>`. */
-function streamOf(url: string): string {
-  const parsed = new URL(url);
-  const combined = parsed.searchParams.get("streams");
-  return combined ?? decodeURIComponent(parsed.pathname.split("/").pop() ?? "");
-}
-
-export function fixtureStreamUrl(wsUrl: string, speed: number): string {
-  const query = new URLSearchParams({ stream: streamOf(wsUrl), speed: String(speed) });
-  return `/api/fixtures/stream?${query}`;
+export function fixtureStreamUrl(stream: string, speed: number): string {
+  return `/api/fixtures/stream?${new URLSearchParams({ stream, speed: String(speed) })}`;
 }
 
 /** Replay speed for this page: `?fixtures_speed=N` in the page URL, else `NEXT_PUBLIC_FIXTURES_SPEED`, else ×1. */
@@ -19,28 +11,71 @@ export function pageReplaySpeed(): number {
   return resolveSpeed(fromUrl, process.env.NEXT_PUBLIC_FIXTURES_SPEED);
 }
 
+interface Command { method: string; params?: string[]; id: number }
+
 /**
- * Stands in for a browser WebSocket when `FIXTURES=1`: the messages come from the server's
- * replay of the recording (`/api/fixtures/stream`) instead of from Binance.
+ * Stands in for the browser WebSocket when `FIXTURES=1`. It speaks the slice of the Binance
+ * protocol `WsManager` uses (SUBSCRIBE, UNSUBSCRIBE, LIST_SUBSCRIPTIONS, each answered with
+ * `{ result, id }`) and feeds every subscribed stream from the server's replay of the recording
+ * (`/api/fixtures/stream`) instead of from Binance.
  */
-export class FixtureSocket implements SocketLike {
+export class FixtureSocket implements WsSocket {
+  onopen: ((ev: Event) => void) | null = null;
   onmessage: ((ev: MessageEvent) => void) | null = null;
   onclose: ((ev: CloseEvent) => void) | null = null;
   onerror: ((ev: Event) => void) | null = null;
-  private readonly source: EventSource;
+  private readonly sources = new Map<string, EventSource>();
+  private readonly speed: number;
+  private readonly Source: typeof EventSource;
+  private closed = false;
 
-  constructor(wsUrl: string, opts: { speed?: number; EventSource?: typeof EventSource } = {}) {
-    const Source = opts.EventSource ?? EventSource;
-    this.source = new Source(fixtureStreamUrl(wsUrl, opts.speed ?? pageReplaySpeed()));
-    this.source.onmessage = (ev) => this.onmessage?.(ev);
-    this.source.onerror = (ev) => {
-      // EventSource would silently reconnect and restart the replay: surface the failure instead
-      this.source.close();
-      this.onerror?.(ev);
-    };
+  constructor(opts: { speed?: number; EventSource?: typeof EventSource } = {}) {
+    this.speed = opts.speed ?? pageReplaySpeed();
+    this.Source = opts.EventSource ?? EventSource;
+    // A real socket opens asynchronously: the manager assigns its handlers right after creating it
+    setTimeout(() => !this.closed && this.onopen?.(new Event("open")), 0);
+  }
+
+  send(data: string): void {
+    const command = JSON.parse(data) as Command;
+    switch (command.method) {
+      case "SUBSCRIBE":
+        for (const stream of command.params ?? []) this.startStream(stream);
+        return this.reply(command.id, null);
+      case "UNSUBSCRIBE":
+        for (const stream of command.params ?? []) this.stopStream(stream);
+        return this.reply(command.id, null);
+      case "LIST_SUBSCRIPTIONS":
+        return this.reply(command.id, [...this.sources.keys()]);
+      default:
+        return this.reply(command.id, null);
+    }
   }
 
   close(): void {
-    this.source.close();
+    this.closed = true;
+    for (const stream of [...this.sources.keys()]) this.stopStream(stream);
+  }
+
+  private startStream(stream: string): void {
+    if (this.sources.has(stream)) return;
+    const source = new this.Source(fixtureStreamUrl(stream, this.speed));
+    source.onmessage = (ev) => this.onmessage?.(ev);
+    source.onerror = () => {
+      // EventSource would silently reconnect and restart the replay: surface the failure instead
+      this.stopStream(stream);
+      this.onerror?.(new Event("error"));
+    };
+    this.sources.set(stream, source);
+  }
+
+  private stopStream(stream: string): void {
+    this.sources.get(stream)?.close();
+    this.sources.delete(stream);
+  }
+
+  private reply(id: number, result: unknown): void {
+    // Asynchronous, like a server answer; the manager treats any message as proof of life
+    setTimeout(() => !this.closed && this.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ result, id }) })), 0);
   }
 }

@@ -16,11 +16,12 @@ const klineEvent = z.object({
 
 export interface KlineUpdate { symbol: string; tf: string; candle: Candle; eventTime: number; }
 
-/** Normalises one kline event; returns null for any other message (pong, subscribe ack, errors). */
-export function parseKlineEvent(raw: unknown): KlineUpdate | null {
+function payloadOf(raw: unknown): unknown {
   // Combined streams wrap the payload in { stream, data }
-  const payload =
-    typeof raw === "object" && raw !== null && "data" in raw ? (raw as { data: unknown }).data : raw;
+  return typeof raw === "object" && raw !== null && "data" in raw ? (raw as { data: unknown }).data : raw;
+}
+
+function toUpdate(payload: unknown): KlineUpdate | null {
   const parsed = klineEvent.safeParse(payload);
   if (!parsed.success) return null;
   const { s, E, k } = parsed.data;
@@ -31,7 +32,26 @@ export function parseKlineEvent(raw: unknown): KlineUpdate | null {
   };
 }
 
-/** Browser WebSocket URL of one kline stream on the `/market` route (PRD §2). */
-export function klineStreamUrl(wsBase: string, symbol: string, tf: TF): string {
-  return `${wsBase.replace(/\/$/, "")}/market/ws/${symbol.toLowerCase()}@kline_${tf}`;
+/** Normalises one kline event; returns null for any other message (pong, subscribe ack, errors). */
+export function parseKlineEvent(raw: unknown): KlineUpdate | null {
+  return toUpdate(payloadOf(raw));
+}
+
+export type KlineMessage =
+  | { kind: "kline"; update: KlineUpdate }
+  | { kind: "other" }
+  | { kind: "invalid" };
+
+/** Like `parseKlineEvent`, but tells a harmless non-kline frame from a kline event that failed validation. */
+export function classifyKlineMessage(raw: unknown): KlineMessage {
+  const payload = payloadOf(raw);
+  const update = toUpdate(payload);
+  if (update) return { kind: "kline", update };
+  const isKline = typeof payload === "object" && payload !== null && (payload as { e?: unknown }).e === "kline";
+  return isKline ? { kind: "invalid" } : { kind: "other" };
+}
+
+/** Stream name to SUBSCRIBE to on the `/market` route (PRD §2). */
+export function klineStreamName(symbol: string, tf: TF): string {
+  return `${symbol.toLowerCase()}@kline_${tf}`;
 }

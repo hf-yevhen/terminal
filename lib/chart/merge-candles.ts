@@ -29,3 +29,18 @@ export function upsertCandle(series: Candle[], candle: Candle): Candle[] {
   next[i] = candle;
   return next;
 }
+
+/**
+ * Gap repair after a reconnect (PRD §5 step 6): `recent` is the last candles from REST, `buffered`
+ * the events that arrived while that request was in flight. Candles of `series` outside the
+ * reloaded window stay; a closed candle is never replaced by an unclosed one.
+ */
+export function mergeRepair(series: Candle[], recent: Candle[], buffered: Candle[]): Candle[] {
+  const byT = new Map<number, Candle>();
+  for (const c of series) byT.set(c.t, c);
+  for (const c of mergeHistoryWithBuffer(recent, buffered)) {
+    if (byT.get(c.t)?.closed && !c.closed) continue;
+    byT.set(c.t, c);
+  }
+  return [...byT.values()].sort((a, b) => a.t - b.t);
+}

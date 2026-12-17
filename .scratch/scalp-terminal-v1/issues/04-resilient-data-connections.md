@@ -6,10 +6,14 @@ PRD: §2 (limits, clarifications on time), §5 step 6, §15 «Надёжност
 
 **Blocked by:** 02 Tracer: live 5m chart of one symbol
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Fake WS server test: forced disconnect → all subscriptions restored ≤ 5 s
-- [ ] Unit tests for limiter including 429 (waits) and 418 (stops, banner state)
-- [ ] Network off 60 s → chart recovers with no candle gaps
-- [ ] Invalid messages are logged and skipped without killing the stream
-- [ ] `/api/health` returns the listed fields; clock offset > 1 s shows a warning
+- [x] Fake WS server test: forced disconnect → all subscriptions restored ≤ 5 s
+- [x] Unit tests for limiter including 429 (waits) and 418 (stops, banner state)
+- [x] Network off 60 s → chart recovers with no candle gaps
+- [x] Invalid messages are logged and skipped without killing the stream
+- [x] `/api/health` returns the listed fields; clock offset > 1 s shows a warning
+
+## Comments
+
+- 2026-12-17 · Done on branch `t04-resilient-data-connections`. The WS manager, limiter, clock sync, health and the feed repair are covered by unit tests (fake WS server, fake timers); e2e covers the drop → yellow → green path, the stale frame and the ban banner. `/market/ws` + SUBSCRIBE and `/api/health` were also checked against real Binance. Decisions are in `DECISIONS.md`.

@@ -1,17 +1,47 @@
-import { readFileSync } from "node:fs";
-import { expect, test } from "@playwright/test";
-import { parseRecording } from "../lib/fixtures/recording";
+import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
+import rest from "../fixtures/binance/klines-BTCUSDT-5m.json";
+import stream from "../fixtures/binance/kline-stream-BTCUSDT-5m.json";
+import { parseKlineRows } from "../lib/exchange/binance/klines";
 
-// No mocks here: the dev server runs with FIXTURES=1 (see playwright.config.ts), so /api/* and
-// the kline stream are answered by the recording in fixtures/recording.jsonl.
-const recording = parseRecording(readFileSync("fixtures/recording.jsonl", "utf8"));
-const streamCloses = new Set(
-  recording.ws.filter((e) => e.stream === "btcusdt@kline_5m")
-    // the header prints the number, not Binance's fixed-decimals text ("45300.50" -> "45300.5")
-    .map((e) => String(Number((e.data as { k: { c: string } }).k.c))),
-);
+const health = (over: object = {}) => ({
+  rest: { status: "ok", retryAfterSec: 0, resumeAt: null },
+  clock: { offsetMs: 12, warning: false },
+  warnings: [],
+  ...over,
+});
+
+// Connection-behaviour tests (drops, silence, bans) need to script the exchange: they replace our
+// own /api and the Binance /market socket with small recorded samples (fixtures/binance). The dev
+// server runs with FIXTURES=1, so the page is told to use a real WebSocket for these tests; the
+// full replay path is covered by fixtures.spec.ts.
+async function mockBackend(page: Page, onSocket: (ws: WebSocketRoute, n: number) => void) {
+  await page.addInitScript(() => {
+    (window as { __REAL_WEBSOCKET__?: boolean }).__REAL_WEBSOCKET__ = true;
+  });
+  const candles = parseKlineRows(rest.rows, rest.fetchedAt);
+  await page.route("**/api/klines*", (route) => route.fulfill({ json: { candles } }));
+  await page.route("**/api/symbols*", (route) =>
+    route.fulfill({ json: { symbols: [{ symbol: "BTCUSDT", tickSize: "0.10", pricePrecision: 2 }] } }),
+  );
+  await page.route("**/api/health", (route) => route.fulfill({ json: health() }));
+  await page.route("**/api/time", (route) => route.fulfill({ json: { exchangeTime: Date.now() } }));
+  let subscribed = 0; // counts SUBSCRIBEs, not sockets: React strict mode may open and drop one in dev
+  // The manager connects to /market/ws and SUBSCRIBEs; like Binance, answer with an ack and then data
+  await page.routeWebSocket(/fstream\.binance\.com\/market\/ws$/, (ws) => {
+    ws.onMessage((raw) => {
+      const msg = JSON.parse(String(raw)) as { method: string; id: number };
+      ws.send(JSON.stringify({ result: null, id: msg.id }));
+      if (msg.method === "SUBSCRIBE") onSocket(ws, ++subscribed);
+    });
+  });
+}
+
+const sendFixtureEvents = (ws: WebSocketRoute) => {
+  for (const event of stream.events) ws.send(JSON.stringify(event));
+};
 
 test("layout zones from PRD §4 are present", async ({ page }) => {
+  await mockBackend(page, sendFixtureEvents);
   await page.goto("/");
 
   const top = page.getByTestId("top-bar");
@@ -31,17 +61,46 @@ test("layout zones from PRD §4 are present", async ({ page }) => {
   expect(scroll.h).toBeLessThanOrEqual(scroll.ih);
 });
 
-test("the chart renders history and follows the replayed live stream", async ({ page }) => {
+test("the chart renders history and the live last candle", async ({ page }) => {
+  await mockBackend(page, sendFixtureEvents);
   await page.goto("/");
   await expect(page.getByTestId("connection")).toHaveText(/Связь есть/);
   await expect(page.getByTestId("candle-chart").locator("canvas").first()).toBeVisible();
+  // the last close of the fixture stream is the header price
+  const lastClose = Number(stream.events.at(-1)?.k.c);
+  await expect(page.getByTestId("last-price")).toHaveText(String(lastClose));
   // lightweight-charts keeps its attribution logo
   await expect(page.getByTestId("candle-chart").locator('a[href*="tradingview.com"]')).toHaveCount(1);
+  await expect(page.getByTestId("stale-frame")).toHaveCount(0);
+});
 
-  // the header price starts from the recorded history and then moves with the replayed stream
-  const price = page.getByTestId("last-price");
-  await expect(price).toHaveText(/^\d+(\.\d+)?$/);
-  const initial = await price.innerText();
-  await expect.poll(async () => price.innerText(), { timeout: 20_000 }).not.toBe(initial);
-  expect(streamCloses.has(await price.innerText())).toBe(true);
+test("a dropped connection turns the indicator yellow, then the chart reconnects on its own", async ({ page }) => {
+  await mockBackend(page, (ws, n) => {
+    sendFixtureEvents(ws);
+    if (n === 1) setTimeout(() => void ws.close(), 300); // Binance cuts the first connection
+  });
+  await page.goto("/");
+  await expect(page.getByTestId("connection")).toHaveText(/переподключение/);
+  await expect(page.getByTestId("connection")).toHaveText(/Связь есть/, { timeout: 10_000 });
+  await expect(page.getByTestId("candle-chart").locator("canvas").first()).toBeVisible();
+});
+
+test("5 s without data puts a yellow «данные устарели» frame on the chart", async ({ page }) => {
+  await mockBackend(page, sendFixtureEvents); // sends once, then goes quiet
+  await page.goto("/");
+  await expect(page.getByTestId("connection")).toHaveText(/Связь есть/);
+  await expect(page.getByTestId("stale-frame")).toHaveCount(0);
+  await expect(page.getByTestId("stale-frame")).toContainText("данные устарели", { timeout: 12_000 });
+});
+
+test("an IP ban shows the red banner; a clock offset above 1 s shows a warning", async ({ page }) => {
+  await mockBackend(page, sendFixtureEvents);
+  await page.route("**/api/health", (route) =>
+    route.fulfill({
+      json: health({ rest: { status: "banned", retryAfterSec: 600, resumeAt: Date.now() + 600_000 }, clock: { offsetMs: 2500, warning: true } }),
+    }),
+  );
+  await page.goto("/");
+  await expect(page.getByTestId("rest-banner")).toContainText("Binance заблокировал IP");
+  await expect(page.getByTestId("clock-warning")).toContainText("2.5");
 });
