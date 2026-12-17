@@ -1,5 +1,7 @@
 import { HeaderMarket } from "@/components/terminal/header-market";
+import { SymbolInput } from "@/components/terminal/symbol-input";
 import { TfSwitcher } from "@/components/terminal/tf-switcher";
+import { Settings as GearIcon } from "lucide-react";
 import type { FeedStatus } from "@/lib/chart/candle-feed";
 import type { LiveTicker } from "@/lib/chart/live-ticker";
 import type { TF } from "@/lib/types";
@@ -17,6 +19,8 @@ export interface TopBarProps {
   symbol: string;
   tf: TF;
   onTfChange: (tf: TF) => void;
+  onSymbolChange: (symbol: string) => void;
+  onOpenSettings: () => void;
   ticker: LiveTicker;
   /** Close of the newest kline, shown until the first trade arrives. */
   lastPrice: number | null;
@@ -27,7 +31,7 @@ export interface TopBarProps {
   clockWarningMs?: number | null;
 }
 
-export function TopBar({ symbol, tf, onTfChange, ticker, lastPrice, status, clockOffsetMs = 0, clockWarningMs = null }: TopBarProps) {
+export function TopBar({ symbol, tf, onTfChange, onSymbolChange, onOpenSettings, ticker, lastPrice, status, clockOffsetMs = 0, clockWarningMs = null }: TopBarProps) {
   const { label, dot } = STATUS[status];
   return (
     <header
@@ -36,6 +40,7 @@ export function TopBar({ symbol, tf, onTfChange, ticker, lastPrice, status, cloc
     >
       <h1 className="text-sm font-semibold tracking-tight">Scalp Terminal</h1>
       <span className="text-sm font-medium" data-testid="symbol">{symbol}</span>
+      <SymbolInput onSelect={onSymbolChange} />
       <TfSwitcher tf={tf} onChange={onTfChange} />
       <HeaderMarket ticker={ticker} fallbackPrice={lastPrice} clockOffsetMs={clockOffsetMs} />
       {clockWarningMs !== null && (
@@ -50,6 +55,12 @@ export function TopBar({ symbol, tf, onTfChange, ticker, lastPrice, status, cloc
         <span className={`size-2 rounded-full ${dot}`} aria-hidden />
         {label}
       </span>
+      <button
+        type="button" onClick={onOpenSettings} aria-label="Настройки" title="Настройки"
+        className="text-muted-foreground hover:text-foreground" data-testid="settings-button"
+      >
+        <GearIcon className="size-4" aria-hidden />
+      </button>
     </header>
   );
 }

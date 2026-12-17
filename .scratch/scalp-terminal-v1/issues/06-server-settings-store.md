@@ -6,8 +6,8 @@ PRD: §3 «Стек» (settings storage), «Хранилище», §4 gear, §5 
 
 **Blocked by:** 05 Full chart
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Migrations are idempotent; CRUD unit test
-- [ ] Change TF and symbol → restart server → reload → same symbol and TF
-- [ ] Gear panel edits a setting that persists across restart
+- [x] Migrations are idempotent; CRUD unit test
+- [x] Change TF and symbol → restart server → reload → same symbol and TF
+- [x] Gear panel edits a setting that persists across restart

@@ -32,6 +32,8 @@ const FEE = { takerBps: 5, makerBps: 2 } as const;
 export const DEFAULTS = {
   chart: {
     defaultTf: "5m" as TF,
+    // Symbol shown on the very first start, before the trader has opened another (PRD §5)
+    defaultSymbol: "BTCUSDT",
     historyBars: 1000,
     // Default zoom (PRD §5): the last ~150 candles plus ≈12 bars of right offset for the book strip and Fibo labels
     visibleBars: 150,
