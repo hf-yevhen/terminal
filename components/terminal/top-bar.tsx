@@ -1,5 +1,4 @@
 import { HeaderMarket } from "@/components/terminal/header-market";
-import { SymbolInput } from "@/components/terminal/symbol-input";
 import { TfSwitcher } from "@/components/terminal/tf-switcher";
 import { Settings as GearIcon } from "lucide-react";
 import type { FeedStatus } from "@/lib/chart/candle-feed";
@@ -19,7 +18,6 @@ export interface TopBarProps {
   symbol: string;
   tf: TF;
   onTfChange: (tf: TF) => void;
-  onSymbolChange: (symbol: string) => void;
   onOpenSettings: () => void;
   ticker: LiveTicker;
   /** Close of the newest kline, shown until the first trade arrives. */
@@ -31,7 +29,7 @@ export interface TopBarProps {
   clockWarningMs?: number | null;
 }
 
-export function TopBar({ symbol, tf, onTfChange, onSymbolChange, onOpenSettings, ticker, lastPrice, status, clockOffsetMs = 0, clockWarningMs = null }: TopBarProps) {
+export function TopBar({ symbol, tf, onTfChange, onOpenSettings, ticker, lastPrice, status, clockOffsetMs = 0, clockWarningMs = null }: TopBarProps) {
   const { label, dot } = STATUS[status];
   return (
     <header
@@ -40,7 +38,6 @@ export function TopBar({ symbol, tf, onTfChange, onSymbolChange, onOpenSettings,
     >
       <h1 className="text-sm font-semibold tracking-tight">Scalp Terminal</h1>
       <span className="text-sm font-medium" data-testid="symbol">{symbol}</span>
-      <SymbolInput onSelect={onSymbolChange} />
       <TfSwitcher tf={tf} onChange={onTfChange} />
       <HeaderMarket ticker={ticker} fallbackPrice={lastPrice} clockOffsetMs={clockOffsetMs} />
       {clockWarningMs !== null && (

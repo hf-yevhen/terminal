@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { defaultSettings } from "@/lib/settings/schema";
 import type { Settings } from "@/lib/types";
 
@@ -11,6 +11,13 @@ vi.mock("@/components/chart/candle-chart", () => ({
     chartProps(props);
     return <div data-testid="candle-chart" />;
   },
+}));
+
+// the list talks to the server stream (EventSource); it has its own test
+vi.mock("@/components/terminal/asset-list", () => ({
+  AssetList: ({ onSelect }: { onSelect: (symbol: string) => void }) => (
+    <button data-testid="pick-eth" onClick={() => onSelect("ETHUSDT")} />
+  ),
 }));
 
 import Home from "./page";
@@ -26,11 +33,6 @@ const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       stored = { ...stored, ...patch };
     }
     return new Response(JSON.stringify(stored));
-  }
-  if (url.startsWith("/api/symbols")) {
-    const symbol = new URL(url, "http://x").searchParams.get("symbol");
-    const known = symbol === "ETHUSDT" || symbol === "BTCUSDT";
-    return new Response(JSON.stringify({ symbols: known ? [{ symbol, tickSize: "0.1", pricePrecision: 1 }] : [] }));
   }
   return new Response("{}", { status: 503 });
 });
@@ -73,21 +75,12 @@ test("switching the timeframe saves it as the last timeframe", async () => {
   await waitFor(() => expect(puts).toContainEqual({ defaultTf: "1h" }));
 });
 
-test("entering a symbol of the universe switches to it and saves it; an unknown one is refused", async () => {
+test("choosing a symbol in the asset list switches to it and saves it as the last symbol", async () => {
   render(<Home />);
   await screen.findByTestId("candle-chart");
-  const input = screen.getByTestId("symbol-input");
-
-  fireEvent.change(input, { target: { value: "nopeusdt" } });
-  fireEvent.submit(input.closest("form")!);
-  await waitFor(() => expect(screen.getByTestId("symbol-error")).toBeDefined());
-  expect(screen.getByTestId("symbol").textContent).toBe("BTCUSDT");
-  expect(puts).toEqual([]);
-
-  fireEvent.change(input, { target: { value: "ethusdt" } });
-  await act(async () => { fireEvent.submit(input.closest("form")!); });
-  await waitFor(() => expect(screen.getByTestId("symbol").textContent).toBe("ETHUSDT"));
-  expect(puts).toContainEqual({ lastSymbol: "ETHUSDT" });
+  fireEvent.click(screen.getByTestId("pick-eth"));
+  expect(screen.getByTestId("symbol").textContent).toBe("ETHUSDT");
+  await waitFor(() => expect(puts).toContainEqual({ lastSymbol: "ETHUSDT" }));
 });
 
 test("the gear opens the settings panel, Esc closes it, and an edit is saved on the server", async () => {

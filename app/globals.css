@@ -128,3 +128,15 @@
     @apply font-sans;
   }
 }
+/* Asset list: price cell highlight for a change of the last price (PRD §9) */
+@keyframes flash-up {
+  from { background-color: oklch(0.696 0.17 162.48 / 45%); }
+  to { background-color: transparent; }
+}
+@keyframes flash-down {
+  from { background-color: oklch(0.637 0.237 25.331 / 45%); }
+  to { background-color: transparent; }
+}
+/* the duration is set inline from DEFAULTS.assets.flashMs */
+.flash-up { animation-name: flash-up; animation-timing-function: ease-out; }
+.flash-down { animation-name: flash-down; animation-timing-function: ease-out; }

@@ -27,6 +27,8 @@ export interface BackendOptions {
   fundingIntervalHours?: number;
   /** Server settings the page starts with (default: the App. B defaults). */
   settings?: Partial<Settings>;
+  /** Serve a small asset list (BTCUSDT, ETHUSDT) on `/api/stream`, so a test can pick a symbol in the right column. */
+  assets?: boolean;
   /** Leave `/api/settings` to the real server (the restart test); default is an in-memory stand-in. */
   realSettings?: boolean;
 }
@@ -65,8 +67,17 @@ export async function mockBackend(page: Page, opts: BackendOptions = {}): Promis
   await page.route("**/api/symbols*", (route) => {
     const wanted = new URL(route.request().url()).searchParams.get("symbol");
     const universe = ["BTCUSDT", "ETHUSDT"].filter((s) => !wanted || s === wanted);
-    return route.fulfill({ json: { symbols: universe.map((symbol) => ({ symbol, tickSize: "0.10", pricePrecision: 2 })) } });
+    return route.fulfill({ json: { symbols: universe.map((symbol) => ({ symbol, tickSize: "0.10", pricePrecision: 2 })), tickers: [] } });
   });
+  if (opts.assets) {
+    await page.route("**/api/stream", (route) => {
+      const tickers = ["BTCUSDT", "ETHUSDT"].map((symbol, i) => ({
+        symbol, last: 1000 * (2 - i), change5mPct: null, change24hPct: 1, quoteVolume24h: 1e9 / (i + 1),
+      }));
+      const body = `retry: 1000\nevent: snapshot\ndata: ${JSON.stringify({ ts: Date.now(), tickers })}\n\n`;
+      return route.fulfill({ status: 200, contentType: "text/event-stream", body });
+    });
+  }
   await page.route("**/api/funding*", (route) =>
     route.fulfill({ json: { symbol: "BTCUSDT", intervalHours: opts.fundingIntervalHours ?? 8 } }),
   );

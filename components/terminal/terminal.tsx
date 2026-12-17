@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { CandleChart } from "@/components/chart/candle-chart";
 import { StaleFrame } from "@/components/chart/stale-frame";
 import { SettingsPanel } from "@/components/settings/settings-panel";
+import { AssetList } from "@/components/terminal/asset-list";
 import { RestBanner } from "@/components/terminal/rest-banner";
 import { TopBar } from "@/components/terminal/top-bar";
 import type { FeedStatus } from "@/lib/chart/candle-feed";
@@ -48,12 +49,18 @@ interface TerminalViewProps {
 // Layout shell of PRD §4: top bar 48 px, main chart area, right column 320 px
 function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewProps) {
   const [status, setStatus] = useState<FeedStatus>("connecting");
-  const [lastCandle, setLastCandle] = useState<Candle | null>(null);
   // The server holds the last symbol and timeframe; a switch is written back (PRD §5)
   const symbol = settings.lastSymbol;
   const tf = settings.defaultTf;
   const setTf = useCallback((next: TF) => update({ defaultTf: next }), [update]);
   const setSymbol = useCallback((next: string) => update({ lastSymbol: next }), [update]);
+  const [lastCandle, setLastCandle] = useState<Candle | null>(null);
+  // The header shows the last candle's price: forget the old symbol's while the new one loads
+  const openSymbol = (next: string) => {
+    if (next === symbol) return;
+    setSymbol(next);
+    setLastCandle(null);
+  };
   const [panel, setPanel] = useState(readLastPanel); // view state: the panel that was open when the page was left
   const openPanel = useCallback(() => { setPanel("settings"); writeLastPanel("settings"); }, []);
   const closePanel = useCallback(() => { setPanel(null); writeLastPanel(null); }, []);
@@ -88,7 +95,7 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
   return (
     <div className="flex h-screen min-h-0 w-full flex-col overflow-hidden">
       <TopBar
-        symbol={symbol} tf={tf} onTfChange={setTf} onSymbolChange={setSymbol} onOpenSettings={openPanel} ticker={ticker} lastPrice={lastCandle?.c ?? null}
+        symbol={symbol} tf={tf} onTfChange={setTf} onOpenSettings={openPanel} ticker={ticker} lastPrice={lastCandle?.c ?? null}
         status={status} clockOffsetMs={browserClock?.offsetMs ?? 0} clockWarningMs={clockOffset}
       />
       {loadFailed && (
@@ -106,11 +113,11 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
           {panel === "settings" && <SettingsPanel settings={settings} saveError={saveError} onChange={update} onClose={closePanel} />}
         </main>
         <aside
-          className="w-80 shrink-0 border-l border-border p-3 text-sm text-muted-foreground"
+          className="w-80 shrink-0 border-l border-border"
           data-testid="right-column"
           aria-label="Активы"
         >
-          Список активов появится позже
+          <AssetList activeSymbol={symbol} onSelect={openSymbol} />
         </aside>
       </div>
     </div>

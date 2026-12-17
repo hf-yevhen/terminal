@@ -62,14 +62,13 @@ test("symbol, timeframe and a gear setting survive a server restart", async ({ p
   const origin = `http://localhost:${port}`;
   let server = await startServer(port, dbPath, distDir, tsconfig);
   try {
-    await mockBackend(page, { realSettings: true });
+    await mockBackend(page, { realSettings: true, assets: true });
     await page.goto(origin);
     await expect(symbol(page)).toHaveText("BTCUSDT");
     await expect(page.getByTestId("tf-5m")).toHaveAttribute("aria-pressed", "true");
 
     await page.getByTestId("tf-15m").click();
-    await page.getByTestId("symbol-input").fill("ethusdt");
-    await page.getByTestId("symbol-input").press("Enter");
+    await page.locator('[data-testid="asset-row"][data-symbol="ETHUSDT"]').click();
     await expect(symbol(page)).toHaveText("ETHUSDT");
 
     await page.getByRole("button", { name: "Настройки" }).click();
