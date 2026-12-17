@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CandleChart } from "@/components/chart/candle-chart";
 import { StaleFrame } from "@/components/chart/stale-frame";
+import { AssetList } from "@/components/terminal/asset-list";
 import { RestBanner } from "@/components/terminal/rest-banner";
 import { TopBar } from "@/components/terminal/top-bar";
 import { DEFAULTS } from "@/config/defaults";
@@ -13,15 +14,22 @@ import { useLiveTicker } from "@/lib/chart/use-live-ticker";
 import { useBrowserClock, useHealth } from "@/lib/health/use-health";
 import type { Candle, TF } from "@/lib/types";
 
-// One fixed symbol until the asset list arrives; the timeframe is switchable (not persisted until ticket 06)
-const SYMBOL = "BTCUSDT";
+// The symbol comes from the asset list, the timeframe from its switcher (neither is persisted until ticket 06)
+const DEFAULT_SYMBOL = "BTCUSDT";
 
 // Layout shell of PRD §4: top bar 48 px, main chart area, right column 320 px
 export function Terminal() {
+  const [symbol, setSymbol] = useState(DEFAULT_SYMBOL);
   const [status, setStatus] = useState<FeedStatus>("connecting");
   const [lastCandle, setLastCandle] = useState<Candle | null>(null);
   const [tf, setTf] = useState<TF>(DEFAULTS.chart.defaultTf);
-  const ticker = useLiveTicker(SYMBOL);
+  const ticker = useLiveTicker(symbol);
+  // The header shows the last candle's price: forget the old symbol's while the new one loads
+  const openSymbol = (next: string) => {
+    if (next === symbol) return;
+    setSymbol(next);
+    setLastCandle(null);
+  };
   const health = useHealth();
   const browserClock = useBrowserClock();
 
@@ -52,23 +60,23 @@ export function Terminal() {
   return (
     <div className="flex h-screen min-h-0 w-full flex-col overflow-hidden">
       <TopBar
-        symbol={SYMBOL} tf={tf} onTfChange={setTf} ticker={ticker} lastPrice={lastCandle?.c ?? null}
+        symbol={symbol} tf={tf} onTfChange={setTf} ticker={ticker} lastPrice={lastCandle?.c ?? null}
         status={status} clockOffsetMs={browserClock?.offsetMs ?? 0} clockWarningMs={clockOffset}
       />
       {health && <RestBanner status={health.rest.status} retryAfterSec={health.rest.retryAfterSec} />}
       <div className="flex min-h-0 flex-1">
         <main className="relative min-w-0 flex-1" data-testid="main-chart" aria-label="График">
           <CandleChart
-            symbol={SYMBOL} tf={tf} ticker={ticker} clockOffsetMs={browserClock?.offsetMs ?? 0} onStatus={setStatus} onLastCandle={setLastCandle} onData={markData}
+            symbol={symbol} tf={tf} ticker={ticker} clockOffsetMs={browserClock?.offsetMs ?? 0} onStatus={setStatus} onLastCandle={setLastCandle} onData={markData}
           />
           <StaleFrame stale={stale} />
         </main>
         <aside
-          className="w-80 shrink-0 border-l border-border p-3 text-sm text-muted-foreground"
+          className="w-80 shrink-0 border-l border-border"
           data-testid="right-column"
           aria-label="Активы"
         >
-          Список активов появится позже
+          <AssetList activeSymbol={symbol} onSelect={openSymbol} />
         </aside>
       </div>
     </div>
