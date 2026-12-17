@@ -14,48 +14,127 @@ function track(p: Promise<void>) {
 }
 const advance = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 
-describe("token bucket by weight", () => {
-  test("takes the limit from exchangeInfo.rateLimits", async () => {
+describe("budget: at most 50% of the Binance weight limit in any minute (PRD §15)", () => {
+  const MINUTE = { rateLimitType: "REQUEST_WEIGHT", interval: "MINUTE", intervalNum: 1 } as const;
+
+  test("the budget is half of the limit from exchangeInfo and is reported next to it", () => {
     const limiter = new RestLimiter();
+    expect(limiter.state()).toMatchObject({ weightLimit1m: 2400, budget1m: 1200 });
     limiter.configure(exchangeInfo.rateLimits);
-    expect(limiter.state().weightLimit1m).toBe(2400);
-    limiter.configure([{ rateLimitType: "REQUEST_WEIGHT", interval: "MINUTE", intervalNum: 1, limit: 1200 }]);
-    expect(limiter.state().weightLimit1m).toBe(1200);
+    expect(limiter.state()).toMatchObject({ weightLimit1m: 2400, budget1m: 1200 });
+    limiter.configure([{ ...MINUTE, limit: 1000 }]);
+    expect(limiter.state()).toMatchObject({ weightLimit1m: 1000, budget1m: 500 });
   });
 
-  test("grants requests at once while there is weight, then spreads them over the minute", async () => {
+  test("a burst after idle gets the whole budget at once, the rest waits for it to leave the minute", async () => {
     const limiter = new RestLimiter();
-    const first = track(limiter.acquire(2400));
+    const burst = track(limiter.acquire(1200));
+    const over = track(limiter.acquire(1));
     await advance(0);
-    expect(first.grantedAt).toBe(0);
-
-    const second = track(limiter.acquire(40)); // the bucket refills 2400 / 60 = 40 per second
-    await advance(900);
-    expect(second.grantedAt).toBeNull();
-    await advance(200);
-    expect(second.grantedAt).not.toBeNull();
-    expect(second.grantedAt!).toBeGreaterThanOrEqual(1000);
+    expect(burst.grantedAt).toBe(0);
+    expect(over.grantedAt).toBeNull();
+    await advance(59_000);
+    expect(over.grantedAt).toBeNull();
+    await advance(1100);
+    expect(over.grantedAt).not.toBeNull();
   });
 
+  test("the weight granted in any 60 s window never passes the budget", async () => {
+    const limiter = new RestLimiter();
+    const grants: { at: number; weight: number }[] = [];
+    const t0 = Date.now();
+    for (let i = 0; i < 300; i++) void limiter.acquire(20).then(() => grants.push({ at: Date.now() - t0, weight: 20 }));
+    await advance(360_000); // 6000 weight at 1200 a minute
+    expect(grants.length).toBe(300);
+    for (const { at } of grants) {
+      const inWindow = grants.filter((g) => g.at >= at && g.at < at + 60_000).reduce((n, g) => n + g.weight, 0);
+      expect(inWindow).toBeLessThanOrEqual(1200);
+    }
+  });
+
+  test("a slow trickle is never held back", async () => {
+    const limiter = new RestLimiter();
+    for (let i = 0; i < 30; i++) {
+      const t = track(limiter.acquire(20));
+      await advance(0);
+      expect(t.grantedAt).toBe(0);
+      await advance(2000); // 600 weight a minute, half of the budget
+    }
+  });
+
+  test("the budget follows a limit that exchangeInfo changes", async () => {
+    const limiter = new RestLimiter();
+    limiter.configure([{ ...MINUTE, limit: 1200 }]);
+    const ok = track(limiter.acquire(600));
+    const over = track(limiter.acquire(10));
+    await advance(0);
+    expect(ok.grantedAt).toBe(0);
+    expect(over.grantedAt).toBeNull();
+  });
+
+  test("a smaller limit arriving while a heavy request waits does not strand it", async () => {
+    const limiter = new RestLimiter();
+    await limiter.acquire(1200);
+    const heavy = track(limiter.acquire(1200));
+    limiter.configure([{ ...MINUTE, limit: 1000 }]); // budget 500 now
+    await advance(61_000);
+    expect(heavy.grantedAt).not.toBeNull();
+  });
+
+  test("the start-up loads of one session fit into the budget at once", async () => {
+    const limiter = new RestLimiter();
+    // exchangeInfo 1, ticker/24hr 40, fundingInfo 1, klines of a few symbols (1-10 each), depth 20
+    const loads = [1, 40, 1, 5, 5, 5, 2, 2, 10, 20];
+    const all = loads.map((w) => track(limiter.acquire(w)));
+    await advance(0);
+    expect(all.every((t) => t.grantedAt === 0)).toBe(true);
+  });
+
+  test("a request heavier than the whole budget is clamped, so it still goes", async () => {
+    const limiter = new RestLimiter();
+    const heavy = track(limiter.acquire(5000));
+    await advance(0);
+    expect(heavy.grantedAt).toBe(0);
+  });
+
+  test("Binance's own count of used weight is held against the budget, not the limit", async () => {
+    const limiter = new RestLimiter();
+    limiter.recordResponse(new Headers({ "X-MBX-USED-WEIGHT-1M": "1100" }));
+    const fits = track(limiter.acquire(100));
+    const over = track(limiter.acquire(10));
+    await advance(0);
+    expect(fits.grantedAt).toBe(0);
+    expect(over.grantedAt).toBeNull();
+    await advance(60_000); // the report is a minute old: Binance's counter has reset
+    expect(over.grantedAt).not.toBeNull();
+  });
+
+  test("weight 0 requests never wait for the budget, even when Binance reports more used than the budget", async () => {
+    const limiter = new RestLimiter();
+    limiter.recordResponse(new Headers({ "X-MBX-USED-WEIGHT-1M": "1500" }));
+    const funding = track(limiter.acquire(0));
+    await advance(0);
+    expect(funding.grantedAt).toBe(0);
+  });
+
+  test("weight-0 /futures/data/* requests never wait for the budget", async () => {
+    const limiter = new RestLimiter();
+    await limiter.acquire(1200);
+    const oi = track(limiter.acquire(0, "futuresData"));
+    await advance(0);
+    expect(oi.grantedAt).toBe(0);
+  });
+});
+
+describe("queue", () => {
   test("serves waiting requests in order", async () => {
     const limiter = new RestLimiter();
-    await limiter.acquire(2400);
+    await limiter.acquire(1200);
     const order: string[] = [];
-    void limiter.acquire(40).then(() => order.push("a"));
+    void limiter.acquire(20).then(() => order.push("a"));
     void limiter.acquire(1).then(() => order.push("b"));
-    await advance(5000);
+    await advance(61_000);
     expect(order).toEqual(["a", "b"]);
-  });
-
-  test("adopts a higher used weight reported by Binance (other consumers of the same IP)", async () => {
-    const limiter = new RestLimiter();
-    limiter.recordResponse(new Headers({ "X-MBX-USED-WEIGHT-1M": "2300" }));
-    expect(limiter.state().usedWeight1m).toBe(2300);
-    const big = track(limiter.acquire(500)); // only 100 left in the minute
-    await advance(1000);
-    expect(big.grantedAt).toBeNull();
-    await advance(10_000);
-    expect(big.grantedAt).not.toBeNull();
   });
 
   test("a response without the header leaves the used weight alone", () => {
@@ -70,7 +149,7 @@ describe("/futures/data/* has its own counter (1000 per 5 minutes, weight 0)", (
   test("does not spend weight", async () => {
     const limiter = new RestLimiter();
     for (let i = 0; i < 10; i++) await limiter.acquire(0, "futuresData");
-    const all = track(limiter.acquire(2400));
+    const all = track(limiter.acquire(1200));
     await advance(0);
     expect(all.grantedAt).toBe(0);
   });
@@ -122,8 +201,8 @@ describe("HTTP 429: pause", () => {
 describe("HTTP 418: full stop", () => {
   test("rejects new and queued requests and reports the banner state", async () => {
     const limiter = new RestLimiter();
-    await limiter.acquire(2400);
-    const queued = track(limiter.acquire(40));
+    await limiter.acquire(1200);
+    const queued = track(limiter.acquire(20));
     limiter.onRateLimited(418, 600);
 
     await advance(0);

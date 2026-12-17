@@ -67,13 +67,13 @@ test("a request spends its weight; /futures/data/* spends none but counts agains
   await fetchBinance("/futures/data/openInterestHist", {}, { limiter });
   const { futuresData } = limiter.state();
   expect(futuresData.used).toBe(1);
-  // 5 weight spent: a request for the other 2395 still goes at once, one for 2400 has to wait
+  // 5 weight spent: a request for the other 1195 of the 1200 budget still goes at once, one for 1200 has to wait
   let rest = false;
   let full = false;
-  void limiter.acquire(2395).then(() => (rest = true));
+  void limiter.acquire(1195).then(() => (rest = true));
   await Promise.resolve();
   expect(rest).toBe(true);
-  void limiter.acquire(2400).then(() => (full = true));
+  void limiter.acquire(1200).then(() => (full = true));
   await Promise.resolve();
   expect(full).toBe(false);
 });
