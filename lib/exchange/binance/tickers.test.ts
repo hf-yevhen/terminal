@@ -7,7 +7,7 @@ describe("!miniTicker@arr frame (PRD §2)", () => {
   test("yields one entry per symbol with last price, 24h open and 24h turnover", () => {
     const sol = parseMiniTickerFrame(frames[0])?.find((t) => t.symbol === "SOLUSDT");
     expect(sol).toEqual({
-      symbol: "SOLUSDT", last: 56.06, open24h: 55.7, quoteVolume24h: 1220178310.9844, eventTime: 1797494740224,
+      symbol: "SOLUSDT", last: 56.06, open24h: 55.7, quoteVolume24h: 1220178310.9844,
     });
   });
 
@@ -30,7 +30,7 @@ describe("/fapi/v1/ticker/24hr", () => {
     expect(eth).toEqual({
       symbol: "ETHUSDT",
       last: Number(raw.lastPrice),
-      changePct24h: Number(raw.priceChangePercent),
+      change24hPct: Number(raw.priceChangePercent),
       quoteVolume24h: Number(raw.quoteVolume),
     });
   });

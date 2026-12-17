@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { DEFAULTS } from "@/config/defaults";
 import { tickerOf } from "@/lib/assets/search";
@@ -9,6 +9,7 @@ import { useAssetFeed } from "@/lib/assets/use-asset-feed";
 import type { TickerRow } from "@/lib/screener/events";
 
 const ROW_HEIGHT = DEFAULTS.assets.rowHeightPx;
+const USDT_PER_MILLION = 1e6;
 const COLUMNS = "grid grid-cols-[68px_minmax(0,1fr)_56px_56px_44px] items-center gap-1 px-3";
 
 // One entry per grid column; the price column has no sort (PRD §9 lists ticker, 5m %, 24h % and turnover)
@@ -19,6 +20,9 @@ const HEADERS: { key: SortKey | null; label: string; align: string }[] = [
   { key: "change24h", label: "24ч", align: "text-right" },
   { key: "turnover", label: "Оборот", align: "text-right" },
 ];
+
+const SORT_ARIA = { asc: "ascending", desc: "descending" } as const;
+const SORT_ARROW = { asc: " ▲", desc: " ▼" } as const;
 
 const pctColor = (pct: number | null) =>
   pct === null || pct === 0 ? "text-muted-foreground" : pct > 0 ? "text-emerald-400" : "text-red-400";
@@ -79,11 +83,11 @@ export function AssetList({ activeSymbol, onSelect }: AssetListProps) {
   const { rows, connected, precision, loadError } = useAssetFeed();
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<{ key: SortKey; dir: SortDir }>({ key: "turnover", dir: "desc" });
-  const [minVolM, setMinVolM] = useState(String(DEFAULTS.assets.minQuoteVol24h / 1e6));
+  const [minVolM, setMinVolM] = useState(String(DEFAULTS.assets.minQuoteVol24h / USDT_PER_MILLION));
   const searchRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  const minQuoteVol = Number.isFinite(Number(minVolM)) ? Math.max(0, Number(minVolM)) * 1e6 : 0;
+  const minQuoteVol = Number.isFinite(Number(minVolM)) ? Math.max(0, Number(minVolM)) * USDT_PER_MILLION : 0;
   const symbols = useMemo(
     () => visibleSymbols(rows, { sort: sort.key, dir: sort.dir, minQuoteVol, query }),
     [rows, sort, minQuoteVol, query],
@@ -97,7 +101,7 @@ export function AssetList({ activeSymbol, onSelect }: AssetListProps) {
     getScrollElement: () => scrollRef.current,
     estimateSize: () => ROW_HEIGHT,
     getItemKey: (index) => symbols[index],
-    overscan: 12,
+    overscan: DEFAULTS.assets.overscanRows,
   });
 
   // `/` jumps to the search; ↑ / ↓ walk the visible list (PRD §9)
@@ -131,7 +135,6 @@ export function AssetList({ activeSymbol, onSelect }: AssetListProps) {
 
   const toggleSort = (key: SortKey) =>
     setSort((s) => (s.key === key ? { key, dir: s.dir === "asc" ? "desc" : "asc" } : { key, dir: key === "ticker" ? "asc" : "desc" }));
-  const select = useCallback((symbol: string) => onSelect(symbol), [onSelect]);
 
   return (
     <div className="flex h-full min-h-0 flex-col text-sm">
@@ -173,19 +176,14 @@ export function AssetList({ activeSymbol, onSelect }: AssetListProps) {
       </div>
 
       <div className={`${COLUMNS} h-7 shrink-0 border-b border-border text-[11px] text-muted-foreground`} role="row">
-        {HEADERS.map((h) =>
-          h.key === null ? (
-            <span key={h.label} className={h.align}>{h.label}</span>
+        {HEADERS.map(({ key, label, align }) =>
+          key === null ? (
+            <span key={label} className={align}>{label}</span>
           ) : (
-            <span
-              key={h.key}
-              role="columnheader"
-              aria-sort={sort.key === h.key ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}
-              className={h.align}
-            >
-              <button type="button" onClick={() => toggleSort(h.key!)} className="hover:text-foreground">
-                {h.label}
-                {sort.key === h.key ? (sort.dir === "asc" ? " ▲" : " ▼") : ""}
+            <span key={key} role="columnheader" aria-sort={sort.key === key ? SORT_ARIA[sort.dir] : "none"} className={align}>
+              <button type="button" onClick={() => toggleSort(key)} className="hover:text-foreground">
+                {label}
+                {sort.key === key ? SORT_ARROW[sort.dir] : ""}
               </button>
             </span>
           ),
@@ -197,7 +195,7 @@ export function AssetList({ activeSymbol, onSelect }: AssetListProps) {
           {virtualizer.getVirtualItems().map((item) => {
             const row = bySymbol.get(symbols[item.index]);
             return row ? (
-              <AssetRow key={row.symbol} row={row} precision={precision[row.symbol]} active={row.symbol === activeSymbol} top={item.start} onSelect={select} />
+              <AssetRow key={row.symbol} row={row} precision={precision[row.symbol]} active={row.symbol === activeSymbol} top={item.start} onSelect={onSelect} />
             ) : null;
           })}
         </div>

@@ -5,7 +5,7 @@ import { AssetStore } from "./asset-store";
 const row = (symbol: string, last = 1): TickerRow => ({ symbol, last, change5mPct: null, change24hPct: 0, quoteVolume24h: 1 });
 const names = (store: AssetStore) => store.getRows().map((r) => r.symbol).sort();
 
-test("a snapshot replaces the rows: symbols that left the universe disappear", () => {
+test("a snapshot replaces the rows: symbols that left the list disappear", () => {
   const store = new AssetStore();
   store.applySnapshot({ ts: 1, tickers: [row("BTCUSDT"), row("ETHUSDT")] });
   store.applySnapshot({ ts: 2, tickers: [row("BTCUSDT")] });
@@ -44,4 +44,18 @@ test("tracks the connection state of the stream", () => {
   expect(store.getConnected()).toBe(false);
   store.setConnected(true);
   expect(store.getConnected()).toBe(true);
+});
+
+test("an empty snapshot (the server has no symbol list yet) keeps the start-up rows", () => {
+  const store = new AssetStore();
+  store.seed([row("BTCUSDT")]);
+  store.applySnapshot({ ts: 1, tickers: [] });
+  expect(names(store)).toEqual(["BTCUSDT"]);
+});
+
+test("start-up numbers that arrive after the stream's snapshot are dropped, so they cannot bring back a delisted symbol", () => {
+  const store = new AssetStore();
+  store.applySnapshot({ ts: 1, tickers: [row("BTCUSDT")] });
+  store.seed([row("DELISTEDUSDT")]);
+  expect(names(store)).toEqual(["BTCUSDT"]);
 });

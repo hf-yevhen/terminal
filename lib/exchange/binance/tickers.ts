@@ -7,12 +7,10 @@ export interface MiniTicker {
   last: number;
   open24h: number;
   quoteVolume24h: number;
-  eventTime: number;
 }
 
 const miniTicker = z.object({
   e: z.literal("24hrMiniTicker"),
-  E: z.number(),
   s: z.string(),
   c: decimal,
   o: decimal,
@@ -30,8 +28,8 @@ export function parseMiniTickerFrame(raw: unknown): MiniTicker[] | null {
   for (const item of raw) {
     const parsed = miniTicker.safeParse(item);
     if (!parsed.success) continue;
-    const { s, c, o, q, E } = parsed.data;
-    out.push({ symbol: s, last: c, open24h: o, quoteVolume24h: q, eventTime: E });
+    const { s, c, o, q } = parsed.data;
+    out.push({ symbol: s, last: c, open24h: o, quoteVolume24h: q });
   }
   return out;
 }
@@ -39,7 +37,7 @@ export function parseMiniTickerFrame(raw: unknown): MiniTicker[] | null {
 export interface Ticker24h {
   symbol: string;
   last: number;
-  changePct24h: number;
+  change24hPct: number;
   quoteVolume24h: number;
 }
 
@@ -51,5 +49,5 @@ const ticker24hr = z.array(
 export function parseTicker24hr(raw: unknown): Ticker24h[] {
   return ticker24hr
     .parse(raw)
-    .map((t) => ({ symbol: t.symbol, last: t.lastPrice, changePct24h: t.priceChangePercent, quoteVolume24h: t.quoteVolume }));
+    .map((t) => ({ symbol: t.symbol, last: t.lastPrice, change24hPct: t.priceChangePercent, quoteVolume24h: t.quoteVolume }));
 }

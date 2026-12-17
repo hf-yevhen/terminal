@@ -28,7 +28,7 @@ function data(): MarketData {
 
 const unexpected = (what: string) => Response.json({ error: `unexpected ${what} format from Binance` }, { status: 502 });
 
-/** The list universe from exchangeInfo (PRD §9), cached 1 h; also teaches the limiter Binance's weight limit. */
+/** The list of symbols from exchangeInfo (PRD §9), cached 1 h; also teaches the limiter Binance's weight limit. */
 export function getSymbols(): Promise<Loaded<SymbolInfo[], Response>> {
   return data().symbols.get(async () => {
     const result = await fetchBinance("/fapi/v1/exchangeInfo", {});

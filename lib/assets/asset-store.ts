@@ -8,6 +8,7 @@ export class AssetStore {
   private readonly rows = new Map<string, TickerRow>();
   private cache: TickerRow[] | null = [];
   private connected = false;
+  private streamed = false;
   private readonly listeners = new Set<() => void>();
 
   /** Arrow functions: passed to `useSyncExternalStore` as bare references. */
@@ -28,6 +29,9 @@ export class AssetStore {
 
   /** The server's whole state: replaces everything, so delisted symbols go. */
   applySnapshot(event: TickersEvent): void {
+    // A server that has not loaded its symbol list yet sends an empty snapshot: keep what we have
+    if (event.tickers.length === 0) return;
+    this.streamed = true;
     this.rows.clear();
     for (const row of event.tickers) this.rows.set(row.symbol, row);
     this.changed();
@@ -35,12 +39,14 @@ export class AssetStore {
 
   /** The rows that changed in the last second. */
   applyTickers(event: TickersEvent): void {
+    if (event.tickers.length === 0) return; // heartbeat
     for (const row of event.tickers) this.rows.set(row.symbol, row);
     this.changed();
   }
 
-  /** `/api/symbols` numbers: fill gaps only, the stream is always newer. */
+  /** `/api/symbols` numbers: fill gaps until the stream's first snapshot, which always wins. */
   seed(tickers: readonly TickerRow[]): void {
+    if (this.streamed) return; // the snapshot is the truth about which symbols exist
     let added = false;
     for (const row of tickers) {
       if (this.rows.has(row.symbol)) continue;

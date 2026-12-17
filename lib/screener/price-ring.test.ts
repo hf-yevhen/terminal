@@ -41,6 +41,15 @@ describe("PriceRing: per-second prices and the 5m change (PRD §3, §9)", () => 
     expect(ring.changePct(1000, 300)).toBeCloseTo((1100 / 800 - 1) * 100);
   });
 
+  test("a second that goes back (the clock offset was re-measured) is ignored", () => {
+    const ring = new PriceRing(360);
+    ring.push(1000, 100);
+    ring.push(1300, 105);
+    ring.push(1299, 999);
+    expect(ring.priceAt(1299)).toBe(100);
+    expect(ring.changePct(1300, 300)).toBeCloseTo(5);
+  });
+
   test("an empty ring knows no price", () => {
     const ring = new PriceRing(360);
     expect(ring.priceAt(1000)).toBeNull();

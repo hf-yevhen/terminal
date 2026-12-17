@@ -1,7 +1,7 @@
 import { connection } from "next/server";
 import { getSymbols, getTickers24h } from "@/lib/server/market-data";
 
-// The list universe (exchangeInfo, cached 1 h) plus the 24h numbers (ticker/24hr, cached 30 s), PRD §9.
+// The symbols of the list (exchangeInfo, cached 1 h) plus the 24h numbers (ticker/24hr, cached 30 s), PRD §9.
 // `?symbol=` is the chart's tickSize lookup: one symbol, no 24h numbers, no extra Binance weight.
 export async function GET(request: Request) {
   await connection();

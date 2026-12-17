@@ -14,6 +14,8 @@ export interface StreamOptions {
 }
 
 const encoder = new TextEncoder();
+// Chunks a slow client may leave unread before it is disconnected
+const MAX_QUEUED_EVENTS = 60;
 
 /** One SSE frame: `event:` line plus a JSON `data:` line (PRD §10.5). */
 export function sseEvent(name: string, data: unknown): string {
@@ -35,6 +37,9 @@ export function createStreamResponse({ engine, signal }: StreamOptions): Respons
       const write = (chunk: string) => {
         try {
           controller.enqueue(encoder.encode(chunk));
+          // A client that stopped reading would make the queue grow for ever: cut it off, EventSource
+          // reconnects and starts again from a fresh `snapshot`
+          if ((controller.desiredSize ?? 0) < -MAX_QUEUED_EVENTS) cleanup();
         } catch {
           cleanup(); // the stream was closed under us
         }
@@ -66,7 +71,6 @@ export function createStreamResponse({ engine, signal }: StreamOptions): Respons
     headers: {
       "Content-Type": "text/event-stream",
       "Cache-Control": "no-cache, no-transform",
-      Connection: "keep-alive",
       "X-Accel-Buffering": "no", // nginx must not buffer the stream
     },
   });

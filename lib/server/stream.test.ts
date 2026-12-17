@@ -90,3 +90,18 @@ test("a client that goes away releases the engine listener and the heartbeat", a
   await advance(60_000);
   expect(text()).toBe(before);
 });
+
+test("a client that does not read is cut off instead of buffering without limit", async () => {
+  const engine = fakeEngine();
+  const res = createStreamResponse({ engine, signal: new AbortController().signal });
+  // never read from res.body
+  for (let i = 0; i < 500; i++) engine.emit({ ts: i, tickers: [row("BTCUSDT", i)] });
+  expect(engine.listeners.size).toBe(0);
+  void res.body?.cancel();
+});
+
+test("does not send a Connection header (forbidden on HTTP/2)", () => {
+  const res = createStreamResponse({ engine: fakeEngine(), signal: new AbortController().signal });
+  expect(res.headers.get("connection")).toBeNull();
+  void res.body?.cancel();
+});

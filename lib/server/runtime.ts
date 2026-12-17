@@ -57,7 +57,7 @@ export function screenerEngine(): ScreenerEngine {
     rt.screener = new ScreenerEngine({
       ws,
       now: () => clock.exchangeNow(),
-      loadUniverse: async () => {
+      loadListed: async () => {
         const result = await getSymbols();
         if (!result.ok) throw new Error(`exchangeInfo answered ${result.error.status}`);
         return result.value;

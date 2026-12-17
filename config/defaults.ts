@@ -117,6 +117,8 @@ export const DEFAULTS = {
     // Price cell highlight after a change
     flashMs: 300,
     rowHeightPx: 28,
+    // Rows rendered beyond the visible ones while scrolling
+    overscanRows: 12,
   },
 
   candidates: { topSr: 30 },

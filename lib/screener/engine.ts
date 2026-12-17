@@ -9,8 +9,8 @@ import { PriceRing } from "./price-ring";
 export interface ScreenerEngineOptions {
   /** The server's WebSocket manager; the engine subscribes `!miniTicker@arr` on its `market` route. */
   ws: WsManager;
-  /** Symbols of the list (TRADING USDT-M crypto perpetuals), from the cached exchangeInfo. */
-  loadUniverse: () => Promise<SymbolInfo[]>;
+  /** Symbols of the list (TRADING USDT-M crypto perpetuals, not the GLOSSARY «Universe»), from the cached exchangeInfo. */
+  loadListed: () => Promise<SymbolInfo[]>;
   /** `ticker/24hr` for all symbols: start-up numbers before the first stream frame. */
   loadTickers: () => Promise<Ticker24h[]>;
   /** Exchange time in ms (local clock plus the measured offset). */
@@ -48,13 +48,13 @@ const sameRow = (a: TickerRow | null, b: TickerRow) =>
  */
 export class ScreenerEngine {
   private readonly states = new Map<string, SymbolState>();
-  private universe: Set<string> | null = null;
+  private listed: Set<string> | null = null;
   private readonly listeners = new Set<(event: TickersEvent) => void>();
   private readonly log: Logger;
   private started = false;
   private unsubscribe: (() => void) | null = null;
   private tickTimer: ReturnType<typeof setInterval> | null = null;
-  private universeTimer: ReturnType<typeof setTimeout> | null = null;
+  private listedTimer: ReturnType<typeof setTimeout> | null = null;
   private tickersTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly opts: ScreenerEngineOptions) {
@@ -67,7 +67,7 @@ export class ScreenerEngine {
     this.started = true;
     this.unsubscribe = this.opts.ws.subscribe("market", ["!miniTicker@arr"], (message) => this.onFrame(message));
     this.tickTimer = setInterval(() => this.tick(), DEFAULTS.stream.tickersMs);
-    void this.refreshUniverse();
+    void this.refreshListed();
     void this.seedTickers();
     this.log.info("screener: started");
   }
@@ -76,9 +76,9 @@ export class ScreenerEngine {
     this.started = false;
     this.unsubscribe?.();
     this.unsubscribe = null;
-    for (const timer of [this.universeTimer, this.tickersTimer]) if (timer) clearTimeout(timer);
+    for (const timer of [this.listedTimer, this.tickersTimer]) if (timer) clearTimeout(timer);
     if (this.tickTimer) clearInterval(this.tickTimer);
-    this.universeTimer = this.tickersTimer = this.tickTimer = null;
+    this.listedTimer = this.tickersTimer = this.tickTimer = null;
   }
 
   /** Every row of the list as of now (the SSE `snapshot`). */
@@ -100,7 +100,7 @@ export class ScreenerEngine {
   }
 
   stats(): { started: boolean; symbols: number } {
-    return { started: this.started, symbols: this.universe?.size ?? 0 };
+    return { started: this.started, symbols: this.listed?.size ?? 0 };
   }
 
   private state(symbol: string): SymbolState {
@@ -123,9 +123,9 @@ export class ScreenerEngine {
     }
   }
 
-  /** The row of a symbol, or null when it is not in the list yet (no universe, not listed, no price). */
+  /** The row of a symbol, or null when it is not in the list yet (no symbol list yet, not listed, no price). */
   private rowOf(symbol: string, state: SymbolState, sec: number): TickerRow | null {
-    if (!this.universe?.has(symbol) || state.last === null) return null;
+    if (!this.listed?.has(symbol) || state.last === null) return null;
     const change5m = state.ring.changePct(sec, CFG.change5mSec);
     return {
       symbol,
@@ -142,7 +142,8 @@ export class ScreenerEngine {
     const sec = Math.floor(ts / 1000);
     const changed: TickerRow[] = [];
     for (const [symbol, state] of this.states) {
-      if (state.last === null) continue;
+      // TradFi, stablecoins and quarterlies are in the feed but not in the list: no history for them
+      if (state.last === null || !this.listed?.has(symbol)) continue;
       state.ring.push(sec, state.last);
       const row = this.rowOf(symbol, state, sec);
       if (row && !sameRow(state.emitted, row)) {
@@ -150,7 +151,7 @@ export class ScreenerEngine {
         changed.push(row);
       }
     }
-    if (changed.length === 0) return;
+    // Sent every second even when nothing changed: a heartbeat with a fresh `ts` (PRD §10.5)
     for (const listener of this.listeners) {
       try {
         listener({ ts, tickers: changed });
@@ -160,18 +161,18 @@ export class ScreenerEngine {
     }
   }
 
-  private async refreshUniverse(): Promise<void> {
+  private async refreshListed(): Promise<void> {
     let delayMs = CFG.loadRetrySec * 1000;
     try {
-      const symbols = await this.opts.loadUniverse();
-      this.universe = new Set(symbols.map((s) => s.symbol));
-      for (const state of this.states.values()) state.emitted = null; // a changed universe re-sends everything
+      const symbols = await this.opts.loadListed();
+      this.listed = new Set(symbols.map((s) => s.symbol));
+      for (const state of this.states.values()) state.emitted = null; // a changed list re-sends everything
       delayMs = DEFAULTS.rest.exchangeInfoCacheMin * 60_000;
-      this.log.info("screener: universe loaded", { symbols: this.universe.size });
+      this.log.info("screener: list loaded", { symbols: this.listed.size });
     } catch (error) {
       this.log.warn("screener: exchangeInfo load failed, retrying", { error: String(error) });
     }
-    if (this.started) this.universeTimer = setTimeout(() => void this.refreshUniverse(), delayMs);
+    if (this.started) this.listedTimer = setTimeout(() => void this.refreshListed(), delayMs);
   }
 
   private async seedTickers(): Promise<void> {
@@ -180,7 +181,7 @@ export class ScreenerEngine {
         const state = this.state(t.symbol);
         if (state.last !== null) continue; // the live stream is newer
         state.last = t.last;
-        state.change24hPct = t.changePct24h;
+        state.change24hPct = t.change24hPct;
         state.quoteVolume24h = t.quoteVolume24h;
       }
     } catch (error) {

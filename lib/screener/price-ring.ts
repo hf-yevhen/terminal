@@ -15,6 +15,7 @@ export class PriceRing {
 
   /** Records the price of second `sec` (seconds must not go back). */
   push(sec: number, price: number): void {
+    if (sec < this.newest) return; // the clock went back; the ring only grows forward
     const slot = sec % this.capacity;
     this.prices[slot] = price;
     this.stamps[slot] = sec;

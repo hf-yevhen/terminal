@@ -147,7 +147,7 @@ test("500 symbols: only the visible rows are in the DOM, and the list scrolls to
 test("a dead stream is said out loud once the list has numbers", async ({ page }) => {
   await mockBackend(page, { streamFails: true });
   await page.route("**/api/symbols*", (route) =>
-    route.fulfill({ json: { symbols: [{ symbol: "BTCUSDT", tickSize: "0.10", pricePrecision: 2 }], tickers: [{ symbol: "BTCUSDT", last: 1, changePct24h: 0, quoteVolume24h: 9e9 }] } }),
+    route.fulfill({ json: { symbols: [{ symbol: "BTCUSDT", tickSize: "0.10", pricePrecision: 2 }], tickers: [{ symbol: "BTCUSDT", last: 1, change24hPct: 0, quoteVolume24h: 9e9 }] } }),
   );
   await page.goto("/");
   await expect(page.getByTestId("asset-offline")).toBeVisible();

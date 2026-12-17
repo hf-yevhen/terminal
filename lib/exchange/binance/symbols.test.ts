@@ -22,7 +22,7 @@ test("rejects a malformed exchangeInfo", () => {
 });
 
 // A trimmed slice of the real exchangeInfo (recorded 2026-12-17): every kind of row the list must reject
-describe("list universe on a real exchangeInfo (PRD §9)", () => {
+describe("list of symbols on a real exchangeInfo (PRD §9)", () => {
   const symbols = parseExchangeInfo(real).map((s) => s.symbol);
 
   test("keeps TRADING USDT-M crypto perpetuals, index perpetuals included", () => {

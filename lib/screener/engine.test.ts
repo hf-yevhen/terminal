@@ -17,16 +17,16 @@ const mini = (symbol: string, last: number, open = last, quoteVolume = 50_000_00
 let server: FakeWsServer;
 let clockOffsetMs: number;
 
-function setup(over: { universe?: () => Promise<SymbolInfo[]>; tickers?: () => Promise<Ticker24h[]> } = {}) {
+function setup(over: { listed?: () => Promise<SymbolInfo[]>; tickers?: () => Promise<Ticker24h[]> } = {}) {
   const ws = new WsManager({ baseUrl: "wss://fake.test", createSocket: server.createSocket, log: quietLog });
-  const loadUniverse = vi.fn(over.universe ?? (async () => [info("BTCUSDT"), info("ETHUSDT")]));
+  const loadListed = vi.fn(over.listed ?? (async () => [info("BTCUSDT"), info("ETHUSDT")]));
   const loadTickers = vi.fn(over.tickers ?? (async () => []));
   const engine = new ScreenerEngine({
-    ws, loadUniverse, loadTickers, now: () => Date.now() + clockOffsetMs, log: quietLog,
+    ws, loadListed, loadTickers, now: () => Date.now() + clockOffsetMs, log: quietLog,
   });
   const events: TickersEvent[] = [];
   engine.onTickers((e) => events.push(e));
-  return { engine, ws, loadUniverse, loadTickers, events };
+  return { engine, ws, loadListed, loadTickers, events };
 }
 const frame = (...items: ReturnType<typeof mini>[]) => server.push("market", items);
 
@@ -41,17 +41,17 @@ afterEach(() => vi.useRealTimers());
 
 describe("ScreenerEngine", () => {
   test("subscribes to !miniTicker@arr once, however often it is started", async () => {
-    const { engine, loadUniverse } = setup();
+    const { engine, loadListed } = setup();
     engine.start();
     engine.start();
     await advance(100);
     expect(server.subscriptionsOf("market")).toEqual(["!miniTicker@arr"]);
     expect(server.live).toHaveLength(1);
-    expect(loadUniverse).toHaveBeenCalledTimes(1);
+    expect(loadListed).toHaveBeenCalledTimes(1);
     engine.stop();
   });
 
-  test("lists only universe symbols: TradFi, stablecoins and quarterlies never get a row", async () => {
+  test("lists only the listed symbols: TradFi, stablecoins and quarterlies never get a row", async () => {
     const { engine } = setup();
     engine.start();
     await advance(100);
@@ -75,7 +75,7 @@ describe("ScreenerEngine", () => {
 
   test("before the first miniTicker frame the rows come from the 24h tickers", async () => {
     const { engine } = setup({
-      tickers: async () => [{ symbol: "ETHUSDT", last: 2000, changePct24h: -1.5, quoteVolume24h: 9e8 }],
+      tickers: async () => [{ symbol: "ETHUSDT", last: 2000, change24hPct: -1.5, quoteVolume24h: 9e8 }],
     });
     engine.start();
     await advance(100);
@@ -109,14 +109,14 @@ describe("ScreenerEngine", () => {
     engine.stop();
   });
 
-  test("once a second it emits `tickers` with the rows that changed, stamped with exchange time", async () => {
+  test("every second it emits `tickers` with the rows that changed, stamped with exchange time", async () => {
     clockOffsetMs = 2500; // the exchange is 2.5 s ahead of this machine
     const { engine, events } = setup();
     engine.start();
     await advance(100);
     frame(mini("BTCUSDT", 100), mini("ETHUSDT", 2000));
     await advance(1000);
-    expect(events).toHaveLength(1);
+    expect(events.filter((e) => e.tickers.length > 0)).toHaveLength(1);
     expect(events[0].tickers.map((t) => t.symbol).sort()).toEqual(["BTCUSDT", "ETHUSDT"]);
     expect(Math.abs(events[0].ts - (Date.now() + 2500))).toBeLessThanOrEqual(1000);
 
@@ -125,15 +125,17 @@ describe("ScreenerEngine", () => {
     expect(events).toHaveLength(2);
     expect(events[1].tickers.map((t) => t.symbol)).toEqual(["BTCUSDT"]);
 
-    await advance(1000); // nothing moved
-    expect(events).toHaveLength(2);
+    await advance(1000); // nothing moved: the event still comes (heartbeat, fresh `ts`), without rows
+    expect(events).toHaveLength(3);
+    expect(events[2].tickers).toEqual([]);
+    expect(events[2].ts).toBeGreaterThan(events[1].ts);
     engine.stop();
   });
 
   test("a failed exchangeInfo load is retried and the engine recovers", async () => {
     let calls = 0;
     const { engine } = setup({
-      universe: async () => {
+      listed: async () => {
         if (++calls === 1) throw new Error("offline");
         return [info("BTCUSDT")];
       },

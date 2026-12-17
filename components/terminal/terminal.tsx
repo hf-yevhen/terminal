@@ -21,6 +21,12 @@ export function Terminal() {
   const [status, setStatus] = useState<FeedStatus>("connecting");
   const [lastCandle, setLastCandle] = useState<Candle | null>(null);
   const tf = DEFAULTS.chart.defaultTf;
+  // The header shows the last candle's price: forget the old symbol's while the new one loads
+  const openSymbol = (next: string) => {
+    if (next === symbol) return;
+    setSymbol(next);
+    setLastCandle(null);
+  };
   const health = useHealth();
   const browserClock = useBrowserClock();
 
@@ -50,7 +56,7 @@ export function Terminal() {
           data-testid="right-column"
           aria-label="Активы"
         >
-          <AssetList activeSymbol={symbol} onSelect={setSymbol} />
+          <AssetList activeSymbol={symbol} onSelect={openSymbol} />
         </aside>
       </div>
     </div>
