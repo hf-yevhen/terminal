@@ -5,7 +5,7 @@ const base: HealthInput = {
   now: 1_000_000,
   ws: [{ name: "market", route: "market", status: "open", lastMessageAt: 999_500, streams: 3 }],
   rest: {
-    status: "ok", retryAfterSec: 0, resumeAt: null, usedWeight1m: 120, weightLimit1m: 2400, queued: 0,
+    status: "ok", retryAfterSec: 0, resumeAt: null, usedWeight1m: 120, weightLimit1m: 2400, budget1m: 1200, queued: 0,
     futuresData: { used: 4, limit: 1000, windowSec: 300 },
   },
   clock: { offsetMs: 40, syncedAt: 990_000, warning: false },
