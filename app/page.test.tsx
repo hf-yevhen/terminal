@@ -7,6 +7,11 @@ vi.mock("@/components/chart/candle-chart", () => ({
   CandleChart: () => <div data-testid="candle-chart" />,
 }));
 
+// the list talks to the server stream (EventSource); it has its own test
+vi.mock("@/components/terminal/asset-list", () => ({
+  AssetList: () => <div data-testid="asset-list" />,
+}));
+
 import Home from "./page";
 
 afterEach(cleanup);

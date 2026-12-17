@@ -1,14 +1,18 @@
 import { z } from "zod";
 import { ClockSync } from "@/lib/clock/clock-sync";
 import { fetchBinance } from "@/lib/exchange/binance/rest";
-import type { WsManager } from "@/lib/ws/ws-manager";
+import { BINANCE_WS } from "@/lib/exchange/binance/ws-endpoint";
+import { ScreenerEngine } from "@/lib/screener/engine";
+import { WsManager } from "@/lib/ws/ws-manager";
 import type { WsHealth } from "./health";
+import { getSymbols, getTickers24h } from "./market-data";
 
 const timeResponse = z.object({ serverTime: z.number() });
 
 interface Runtime {
   clock: ClockSync;
   wsManagers: Map<string, WsManager>;
+  screener: ScreenerEngine | null;
 }
 
 // Next.js may load this module more than once (instrumentation vs route handlers): keep the state on globalThis
@@ -26,6 +30,7 @@ function runtime(): Runtime {
       },
     }),
     wsManagers: new Map(),
+    screener: null,
   });
 }
 
@@ -34,6 +39,44 @@ export function serverClock(): ClockSync {
   const { clock } = runtime();
   clock.start(); // idempotent
   return clock;
+}
+
+/**
+ * The one screener engine of this process (PRD §3). Created on first use and kept on `globalThis`, so
+ * `instrumentation.ts` and the Route Handlers get the same instance even when Next.js loads this module twice.
+ */
+export function screenerEngine(): ScreenerEngine {
+  const rt = runtime();
+  if (!rt.screener) {
+    const ws = new WsManager({
+      baseUrl: process.env.BINANCE_WS ?? BINANCE_WS,
+      createSocket: (url) => new WebSocket(url),
+    });
+    registerWsManager("screener", ws);
+    const clock = serverClock();
+    rt.screener = new ScreenerEngine({
+      ws,
+      now: () => clock.exchangeNow(),
+      loadListed: async () => {
+        const result = await getSymbols();
+        if (!result.ok) throw new Error(`exchangeInfo answered ${result.error.status}`);
+        return result.value;
+      },
+      loadTickers: async () => {
+        const result = await getTickers24h();
+        if (!result.ok) throw new Error(`ticker/24hr answered ${result.error.status}`);
+        return result.value;
+      },
+    });
+  }
+  return rt.screener;
+}
+
+/** Starts the screener engine (idempotent): called from `instrumentation.ts` and, as a safety net, by `/api/stream`. */
+export function startScreener(): ScreenerEngine {
+  const engine = screenerEngine();
+  engine.start();
+  return engine;
 }
 
 /** Lets `/api/health` report a server-side WebSocket manager. */
