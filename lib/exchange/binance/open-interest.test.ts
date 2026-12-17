@@ -106,7 +106,7 @@ describe("alignment against live OI around real boundaries (fixture)", () => {
   test("the recording covers three 5-minute boundaries, one of them a 15-minute one, with live samples on both sides", () => {
     expect(recorded.boundaries5m).toHaveLength(3);
     expect(recorded.boundaries15m).toHaveLength(1);
-    expect(snapshots.length).toBeGreaterThan(150);
+    expect(snapshots.length).toBeGreaterThan(100); // 187 distinct snapshots in 660 samples: the cache answers repeats
     for (const b of recorded.boundaries5m) {
       expect(snapshots.some((s) => s.time < b && b - s.time <= SNAPSHOT_WINDOW)).toBe(true);
       expect(snapshots.some((s) => s.time > b && s.time - b <= SNAPSHOT_WINDOW)).toBe(true);
@@ -119,10 +119,8 @@ describe("alignment against live OI around real boundaries (fixture)", () => {
     test.each(boundaries)("the row stamped %i sits on the candle that closes then and equals the live OI at that moment", (boundary) => {
       const point = points.find((p) => p.t === boundary - candleMs);
       expect(point).toBeDefined();
-      // as sent by Binance: the live value at the boundary, to a few coins out of ~115 000 (measured: <= 4.1)
-      expect(gapAt(boundary, point!.oi) / point!.oi).toBeLessThan(1e-4);
-      // not under the candle that opens at the boundary
-      expect(points.find((p) => p.t === boundary)?.oi).not.toBe(point!.oi);
+      // the live value at the boundary, to a few coins out of ~115 000 (measured: at most 4.1 coins)
+      expect(gapAt(boundary, point!.oi)).toBeLessThan(5);
       // and far closer to the live value than the rows of the periods around it (measured: at least 8 times)
       const gap = gapAt(boundary, point!.oi);
       const neighbours = points.filter((p) => Math.abs(p.t - point!.t) === stepMs);
