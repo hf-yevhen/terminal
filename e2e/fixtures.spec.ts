@@ -44,9 +44,6 @@ test("the app runs from fixtures without any external request", async ({ page, b
   expect(external).toEqual([]);
 });
 
-test("the replay endpoint answers only for streams in the recording", async ({ request }) => {
-  const missing = await request.get("/api/fixtures/stream?stream=nosuch@kline_5m");
-  expect(missing.status()).toBe(404);
-  const noStream = await request.get("/api/fixtures/stream");
-  expect(noStream.status()).toBe(400);
+test("the replay endpoint needs a stream name", async ({ request }) => {
+  expect((await request.get("/api/fixtures/stream")).status()).toBe(400);
 });

@@ -10,8 +10,13 @@ const symbolsResponse = z.object({
   symbols: z.array(z.object({ symbol: z.string(), tickSize: z.string(), pricePrecision: z.number() })),
 });
 
-export async function fetchKlines(symbol: string, tf: TF, limit: number, signal?: AbortSignal): Promise<Candle[]> {
-  const res = await fetch(`/api/klines?${new URLSearchParams({ symbol, tf, limit: String(limit) })}`, { signal });
+/** The last `limit` candles, or with `endTime` those that opened at or before it (history paging). */
+export async function fetchKlines(
+  symbol: string, tf: TF, limit: number, signal?: AbortSignal, endTime?: number,
+): Promise<Candle[]> {
+  const params = new URLSearchParams({ symbol, tf, limit: String(limit) });
+  if (endTime !== undefined) params.set("endTime", String(endTime));
+  const res = await fetch(`/api/klines?${params}`, { signal });
   if (!res.ok) throw new Error(`klines request failed: ${res.status}`);
   return klinesResponse.parse(await res.json()).candles;
 }
@@ -21,4 +26,13 @@ export async function fetchTickSize(symbol: string, signal?: AbortSignal): Promi
   const res = await fetch(`/api/symbols?${new URLSearchParams({ symbol })}`, { signal });
   if (!res.ok) throw new Error(`symbols request failed: ${res.status}`);
   return symbolsResponse.parse(await res.json()).symbols[0]?.tickSize ?? null;
+}
+
+const fundingResponse = z.object({ intervalHours: z.number().positive() });
+
+/** Funding interval of a symbol in hours (`fundingInfo`, cached on the server for 1 h). */
+export async function fetchFundingInterval(symbol: string, signal?: AbortSignal): Promise<number> {
+  const res = await fetch(`/api/funding?${new URLSearchParams({ symbol })}`, { signal });
+  if (!res.ok) throw new Error(`funding request failed: ${res.status}`);
+  return fundingResponse.parse(await res.json()).intervalHours;
 }

@@ -29,9 +29,16 @@ describe("GET /api/fixtures/stream", () => {
   describe("with FIXTURES=1", () => {
     beforeEach(() => vi.stubEnv("FIXTURES", "1"));
 
-    it("requires a stream and knows only recorded ones", async () => {
+    it("requires a stream", async () => {
       expect((await get("")).status).toBe(400);
-      expect((await get("?stream=ethusdt@kline_5m")).status).toBe(404);
+    });
+
+    it("keeps a stream that was not recorded open and silent, and says so", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      const res = await get("?stream=ethusdt@kline_5m");
+      expect(res.status).toBe(200);
+      expect(res.headers.get("x-fixture-stream")).toBe("missing");
+      await res.body!.cancel();
     });
 
     it("streams the recorded messages as server-sent events", async () => {

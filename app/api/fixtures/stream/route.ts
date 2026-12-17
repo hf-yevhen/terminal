@@ -17,11 +17,15 @@ export async function GET(request: Request) {
   } catch (error) {
     return Response.json({ error: `cannot read the recording: ${String(error)}` }, { status: 500 });
   }
-  if (!recording.ws.some((e) => e.stream === stream)) {
-    return Response.json({ error: `stream ${stream} is not in the recording` }, { status: 404 });
-  }
+  // A stream that was not recorded stays open and silent: an error would make the browser's
+  // manager reconnect in a loop. The header and the log say what is missing.
+  const recorded = recording.ws.some((e) => e.stream === stream);
+  if (!recorded) console.warn(`fixtures: stream ${stream} is not in the recording, it will stay silent`);
 
   return new Response(replayStream(recording, stream, speed), {
-    headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform" },
+    headers: {
+      "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform",
+      ...(!recorded && { "X-Fixture-Stream": "missing" }),
+    },
   });
 }

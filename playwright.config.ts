@@ -1,5 +1,6 @@
 import { defineConfig, devices } from "@playwright/test";
 
+// E2E_PORT lets parallel checkouts run their own dev server
 const PORT = Number(process.env.E2E_PORT ?? 3100);
 
 export default defineConfig({
