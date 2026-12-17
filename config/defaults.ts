@@ -69,6 +69,8 @@ export const DEFAULTS = {
     defaultBackoffSec: 60,
     // Binance IP limits (PRD §2): `exchangeInfo.rateLimits` overrides these at runtime
     weightLimit1m: 2400,
+    // Share of that limit the app may spend in any 60 s window (PRD §15: «не более 50% лимита»)
+    budgetFrac: 0.5,
     // `/futures/data/*` weighs 0 but has its own cap: 1000 requests per 5 minutes
     futuresData: { limit: 1000, windowSec: 300 },
     // Ban length when a 418 carries no Retry-After (Binance bans start at 2 minutes)
@@ -149,7 +151,7 @@ export const DEFAULTS = {
 
   warmup: {
     limits: { "15m": 200, "5m": 300 } satisfies Partial<Record<TF, number>>,
-    // Warm-up REST requests use at most this share of the Binance weight limit (2400/min),
+    // Warm-up REST requests use at most this share of the Binance weight limit (2400/min; never above rest.budgetFrac),
     // so ~2000 weight for ~500 symbols spreads over about 3 minutes (§10.3)
     maxWeightFrac: 0.5,
   },
