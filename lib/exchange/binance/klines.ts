@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { decimal } from "./zod";
 import { DEFAULTS } from "@/config/defaults";
-import type { Candle, TF } from "@/lib/types";
+import { TIMEFRAMES } from "@/lib/chart/timeframes";
+import type { Candle } from "@/lib/types";
 
 
 /** One row of GET /fapi/v1/klines (PRD §2): 12 positional fields. */
@@ -39,11 +40,6 @@ export function klinesWeight(limit: number): number {
   if (limit <= 1000) return 5;
   return 10;
 }
-
-const TIMEFRAMES = ["1m", "5m", "15m", "1h"] as const satisfies readonly TF[];
-// Compile error here when TF gains a member that TIMEFRAMES does not list
-const _allTimeframesListed: Exclude<TF, (typeof TIMEFRAMES)[number]> extends never ? true : never = true;
-void _allTimeframesListed;
 
 export const klinesQuery = z.object({
   symbol: z.string().regex(/^[A-Z0-9]{2,20}$/, "symbol must be upper-case, e.g. BTCUSDT"),
