@@ -1,12 +1,10 @@
 "use client";
 
 import { formatFundingCountdown } from "@/lib/chart/countdown";
-import { formatChange24h, formatFunding8h } from "@/lib/chart/header-format";
+import { DASH, formatChange24h, formatFunding8h } from "@/lib/chart/header-format";
 import type { LiveTicker } from "@/lib/chart/live-ticker";
 import { useTickerSnapshot } from "@/lib/chart/use-live-ticker";
 import { useNow } from "@/lib/chart/use-now";
-
-const DASH = "—";
 
 export interface HeaderMarketProps {
   ticker: LiveTicker;

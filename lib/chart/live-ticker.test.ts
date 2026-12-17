@@ -97,3 +97,16 @@ test("stop unsubscribes from the stream and cancels the pending retry", async ()
   stream.emit(aggTrade("5"));
   expect(t.snapshot().lastPrice).toBeNull();
 });
+
+test("a funding request left over from before a restart cannot start a second retry chain", async () => {
+  const stream = fakeStream();
+  const fetchFundingInterval = vi.fn<() => Promise<number>>().mockRejectedValue(new Error("down"));
+  const t = new LiveTicker({ symbol: "BTCUSDT", stream, fetchFundingInterval, log: { warn: () => {}, info: () => {} } });
+  t.start(); // strict mode: start, stop, start on the same instance
+  t.stop();
+  t.start();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fetchFundingInterval).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(1_500); // one backoff step of 1 s ±20%: only the current chain retries
+  expect(fetchFundingInterval).toHaveBeenCalledTimes(3);
+});

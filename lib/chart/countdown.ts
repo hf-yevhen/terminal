@@ -13,15 +13,17 @@ export function candleCloseCountdownMs(nowMs: number, openTime: number, tf: TF, 
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");
+/** Whole seconds left; a started second counts as a whole one. */
+const secondsLeft = (ms: number) => Math.ceil(Math.max(0, ms) / 1000);
 
 /** `mm:ss`; a started second counts as a whole one, so 00:00 appears only at the close. */
 export function formatCandleCountdown(ms: number): string {
-  const total = Math.ceil(Math.max(0, ms) / 1000);
+  const total = secondsLeft(ms);
   return `${pad(Math.floor(total / 60))}:${pad(total % 60)}`;
 }
 
 /** `hh:mm:ss` until the next funding charge. */
 export function formatFundingCountdown(ms: number): string {
-  const total = Math.ceil(Math.max(0, ms) / 1000);
+  const total = secondsLeft(ms);
   return `${pad(Math.floor(total / 3600))}:${pad(Math.floor((total % 3600) / 60))}:${pad(total % 60)}`;
 }

@@ -43,6 +43,8 @@ export class LiveTicker {
   private unsubscribe: (() => void) | null = null;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private stopped = false;
+  /** Bumped by every start, so a request left over from an earlier start cannot update or retry. */
+  private generation = 0;
   private readonly log: Logger;
 
   constructor(private readonly opts: LiveTickerOptions) {
@@ -51,13 +53,14 @@ export class LiveTicker {
 
   start(): void {
     this.stopped = false; // React strict mode runs effect, cleanup, effect again on the same instance
+    this.generation++;
     const { symbol, stream } = this.opts;
     this.unsubscribe = stream.subscribe(
       "market",
       [aggTradeStreamName(symbol), markPriceStreamName(symbol), tickerStreamName(symbol)],
       (message) => this.handleMessage(message),
     );
-    void this.loadFundingInterval(0);
+    void this.loadFundingInterval(0, this.generation);
   }
 
   stop(): void {
@@ -97,15 +100,15 @@ export class LiveTicker {
     }
   }
 
-  private async loadFundingInterval(attempt: number): Promise<void> {
+  private async loadFundingInterval(attempt: number, generation: number): Promise<void> {
     try {
       const hours = await this.opts.fetchFundingInterval();
-      if (!this.stopped) this.update({ fundingIntervalH: hours });
+      if (!this.stopped && generation === this.generation) this.update({ fundingIntervalH: hours });
     } catch (error) {
-      if (this.stopped) return;
+      if (this.stopped || generation !== this.generation) return;
       // Funding stays «—» rather than a wrong 8 h rate for a 4 h symbol
       this.log.warn("ticker: funding interval unavailable, retrying", { symbol: this.opts.symbol, error: String(error) });
-      this.retryTimer = setTimeout(() => void this.loadFundingInterval(attempt + 1), backoffDelayMs(attempt));
+      this.retryTimer = setTimeout(() => void this.loadFundingInterval(attempt + 1, generation), backoffDelayMs(attempt));
     }
   }
 }

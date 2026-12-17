@@ -14,6 +14,7 @@ import {
 import { toBar } from "@/lib/chart/bars";
 import { fetchKlines, fetchTickSize } from "@/lib/chart/api-client";
 import { CandleFeed, type FeedStatus } from "@/lib/chart/candle-feed";
+import { tfMs } from "@/lib/chart/countdown";
 import type { LiveTicker } from "@/lib/chart/live-ticker";
 import { priceFormatFromTickSize } from "@/lib/chart/price-format";
 import { DOWN_COLOR, priceLineState, UP_COLOR } from "@/lib/chart/price-line";
@@ -24,8 +25,6 @@ import { DEFAULTS } from "@/config/defaults";
 import { browserWsManager } from "@/lib/ws/browser-manager";
 import type { Candle, TF } from "@/lib/types";
 
-const UP = UP_COLOR;
-const DOWN = DOWN_COLOR;
 const COUNTDOWN_TICK_MS = 250;
 
 export interface CandleChartProps {
@@ -77,7 +76,7 @@ export function CandleChart({ symbol, tf, ticker, clockOffsetMs = 0, onStatus, o
     });
     chartRef.current = chart;
     seriesRef.current = chart.addSeries(CandlestickSeries, {
-      upColor: UP, downColor: DOWN, wickUpColor: UP, wickDownColor: DOWN, borderVisible: false,
+      upColor: UP_COLOR, downColor: DOWN_COLOR, wickUpColor: UP_COLOR, wickDownColor: DOWN_COLOR, borderVisible: false,
       // The native last-value line follows the kline; ours follows aggTrade and carries the countdown
       lastValueVisible: false, priceLineVisible: false,
     });
@@ -165,7 +164,9 @@ export function CandleChart({ symbol, tf, ticker, clockOffsetMs = 0, onStatus, o
     if (seed) {
       show(seed, "cache");
       timeScale.setVisibleLogicalRange(defaultLogicalRange(seed.length));
-      setForming(seed.at(-1));
+      // A cached candle that has closed since is no longer the forming one: no countdown until fresh data arrives
+      const last = seed.at(-1);
+      setForming(last && Date.now() + clockOffsetRef.current < last.t + tfMs(tf) ? last : undefined);
     } else {
       series.setData([]);
       container.dataset.bars = "0";

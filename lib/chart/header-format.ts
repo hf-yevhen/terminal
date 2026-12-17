@@ -1,4 +1,4 @@
-const DASH = "—";
+export const DASH = "—";
 
 function signed(value: number, digits: number): string {
   const text = value.toFixed(digits);
