@@ -33,7 +33,10 @@ export interface RestState {
   resumeAt: number | null;
   /** Last `X-MBX-USED-WEIGHT-1M` Binance reported. */
   usedWeight1m: number;
+  /** Binance's REQUEST_WEIGHT limit per minute. */
   weightLimit1m: number;
+  /** What we allow ourselves per minute: `weightLimit1m` × `rest.budgetFrac` (PRD §15: at most 50%). */
+  budget1m: number;
   queued: number;
   futuresData: { used: number; limit: number; windowSec: number };
 }
@@ -54,16 +57,22 @@ interface Waiter {
 
 const HEADER = "x-mbx-used-weight-1m";
 const CFG = DEFAULTS.rest;
+const WINDOW_MS = 60_000;
 
 /**
- * Server-side REST limiter (PRD §15 «Надёжность»): a token bucket by weight refilled at
- * limit/60 per second, a sliding window for `/futures/data/*` (1000 per 5 min), a queue,
- * a pause on 429 and a full stop on 418.
+ * Server-side REST limiter (PRD §15 «Надёжность»): the weight spent in any 60 s window stays
+ * within the budget (`rest.budgetFrac` of the Binance limit, 50%); a sliding window for
+ * `/futures/data/*` (1000 per 5 min), a queue, a pause on 429 and a full stop on 418.
+ *
+ * The weight window is a log, not a token bucket: a bucket with capacity = budget would let a
+ * burst after idle plus a minute of refill reach twice the budget inside one Binance minute.
+ * What Binance itself reports in `X-MBX-USED-WEIGHT-1M` (other consumers of the IP) counts too,
+ * for the 60 s after the response.
  */
 export class RestLimiter {
   private weightLimit: number = CFG.weightLimit1m;
-  private tokens: number = CFG.weightLimit1m;
-  private refilledAt: number | null = null;
+  private spent: { at: number; weight: number }[] = [];
+  private reported: { at: number; used: number } | null = null;
   private usedWeight1m = 0;
   private futuresDataAt: number[] = [];
   private pausedUntil = 0;
@@ -77,29 +86,32 @@ export class RestLimiter {
       (l) => l.rateLimitType === "REQUEST_WEIGHT" && l.interval === "MINUTE" && l.intervalNum === 1,
     );
     if (!weight || !(weight.limit > 0)) return;
-    this.refill(Date.now());
-    this.tokens = Math.min(this.tokens + (weight.limit - this.weightLimit), weight.limit);
     this.weightLimit = weight.limit;
     this.process();
+  }
+
+  /** Weight we may spend per minute. */
+  private get budget(): number {
+    return this.weightLimit * CFG.budgetFrac;
   }
 
   /** Resolves when the request may be sent; rejects with `RestBannedError` during an IP ban. */
   acquire(weight: number, kind: RequestKind = "weighted"): Promise<void> {
     return new Promise((resolve, reject) => {
-      this.queue.push({ weight: Math.min(weight, this.weightLimit), kind, resolve, reject });
+      this.queue.push({ weight, kind, resolve, reject });
       this.process();
     });
   }
 
-  /** Tracks `X-MBX-USED-WEIGHT-1M`: when Binance counts more than we do, the bucket shrinks to match. */
+  /** Tracks `X-MBX-USED-WEIGHT-1M`: Binance may count more than we do (other consumers of the IP). */
   recordResponse(headers: Headers): void {
     const raw = headers.get(HEADER);
     if (raw === null) return;
     const used = Number(raw);
     if (!Number.isFinite(used)) return;
     this.usedWeight1m = used;
-    this.refill(Date.now());
-    this.tokens = Math.min(this.tokens, this.weightLimit - used);
+    this.reported = { at: Date.now(), used };
+    this.process();
   }
 
   /** 429: wait `Retry-After`. 418: stop all REST until the ban ends and fail what is queued. */
@@ -126,6 +138,7 @@ export class RestLimiter {
       resumeAt,
       usedWeight1m: this.usedWeight1m,
       weightLimit1m: this.weightLimit,
+      budget1m: this.budget,
       queued: this.queue.length,
       futuresData: {
         used: this.futuresDataAt.length, limit: CFG.futuresData.limit, windowSec: CFG.futuresData.windowSec,
@@ -133,16 +146,35 @@ export class RestLimiter {
     };
   }
 
-  private refill(now: number): void {
-    if (this.refilledAt !== null) {
-      this.tokens = Math.min(this.weightLimit, this.tokens + ((now - this.refilledAt) * this.weightLimit) / 60_000);
-    }
-    this.refilledAt = now;
-  }
-
   private pruneFuturesData(now: number): void {
     const windowMs = CFG.futuresData.windowSec * 1000;
     while (this.futuresDataAt.length > 0 && now - this.futuresDataAt[0] >= windowMs) this.futuresDataAt.shift();
+  }
+
+  private pruneSpent(now: number): void {
+    while (this.spent.length > 0 && now - this.spent[0].at >= WINDOW_MS) this.spent.shift();
+    if (this.reported && now - this.reported.at >= WINDOW_MS) this.reported = null;
+  }
+
+  /**
+   * Weight counted against the budget at `at`, looking only at what is still inside the window then:
+   * ours, or what Binance last reported plus what we spent after that, whichever is more.
+   */
+  private usedAt(at: number): number {
+    const reported = this.reported && this.reported.at + WINDOW_MS > at ? this.reported : null;
+    let own = 0;
+    let sinceReport = 0;
+    for (const s of this.spent) {
+      if (s.at + WINDOW_MS <= at) continue;
+      own += s.weight;
+      if (reported && s.at >= reported.at) sinceReport += s.weight;
+    }
+    return Math.max(own, reported ? reported.used + sinceReport : 0);
+  }
+
+  /** What `w` spends: its weight, at most the whole budget (which `configure` may have lowered since it queued). */
+  private cost(w: Waiter): number {
+    return Math.min(w.weight, this.budget);
   }
 
   /** Milliseconds until `w` may go (0 = now), assuming no ban or pause. */
@@ -151,8 +183,15 @@ export class RestLimiter {
       if (this.futuresDataAt.length < CFG.futuresData.limit) return 0;
       return this.futuresDataAt[0] + CFG.futuresData.windowSec * 1000 - now;
     }
-    if (this.tokens >= w.weight) return 0;
-    return Math.ceil(((w.weight - this.tokens) * 60_000) / this.weightLimit);
+    if (w.weight === 0) return 0;
+    const room = this.budget - this.cost(w);
+    if (this.usedAt(now) <= room) return 0;
+    // the used weight only falls when an entry leaves the window: try those moments in order
+    const leaves = this.spent.map((s) => s.at + WINDOW_MS);
+    if (this.reported) leaves.push(this.reported.at + WINDOW_MS);
+    leaves.sort((a, b) => a - b);
+    const at = leaves.find((t) => this.usedAt(t) <= room) ?? now + WINDOW_MS;
+    return Math.max(1, at - now);
   }
 
   private process(): void {
@@ -172,7 +211,7 @@ export class RestLimiter {
       return;
     }
 
-    this.refill(now);
+    this.pruneSpent(now);
     this.pruneFuturesData(now);
     let wake = Infinity;
     const blocked = new Set<RequestKind>(); // per kind, requests keep their order
@@ -185,7 +224,7 @@ export class RestLimiter {
         continue;
       }
       if (w.kind === "futuresData") this.futuresDataAt.push(now);
-      else this.tokens -= w.weight;
+      else if (w.weight > 0) this.spent.push({ at: now, weight: this.cost(w) });
       this.queue.splice(this.queue.indexOf(w), 1);
       w.resolve();
     }
