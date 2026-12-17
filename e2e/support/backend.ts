@@ -1,5 +1,6 @@
 import type { Page, WebSocketRoute } from "@playwright/test";
 import type { Candle, TF } from "../../lib/types";
+import { forceRealWebSocket } from "./real-websocket";
 
 const TF_MS: Record<TF, number> = { "1m": 60_000, "5m": 300_000, "15m": 900_000, "1h": 3_600_000 };
 
@@ -38,6 +39,7 @@ export interface Backend {
 
 /** Replaces `/api/*` and the Binance /market socket with synthetic data, so the test never needs the network. */
 export async function mockBackend(page: Page, opts: BackendOptions = {}): Promise<Backend> {
+  await forceRealWebSocket(page);
   const backend: Backend = { klinesRequests: [], sockets: () => connections, messages: [], push: () => {} };
   let connections = 0;
   const active = new Set<WebSocketRoute>();

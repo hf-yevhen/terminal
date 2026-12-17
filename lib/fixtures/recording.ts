@@ -96,3 +96,20 @@ export function parseRecording(text: string): Recording {
   }
   return recording;
 }
+
+/**
+ * Drops messages of the named streams that follow the last kept one of the same stream by less than
+ * its interval (ms): a busy stream (trades) is cut to a sample, the rest is untouched.
+ */
+export function thinStreams(recording: Recording, minIntervalMs: Record<string, number>): Recording {
+  const lastKept = new Map<string, number>();
+  const ws = recording.ws.filter((e) => {
+    const interval = minIntervalMs[e.stream];
+    if (interval === undefined) return true;
+    const last = lastKept.get(e.stream);
+    if (last !== undefined && e.t - last < interval) return false;
+    lastKept.set(e.stream, e.t);
+    return true;
+  });
+  return { ...recording, ws };
+}

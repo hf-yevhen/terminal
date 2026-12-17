@@ -184,7 +184,8 @@ describe("WsManager hardening", () => {
     expect(server.live).toHaveLength(1);
     expect(server.subscriptionsOf("market")).toEqual(["btcusdt@kline_5m"]);
     expect(reconnected).toEqual(["market"]);
-  });
+    // 23 simulated hours fire ~8000 idle probes; on a busy machine that can pass the default 5 s
+  }, 30_000);
 
   test("an invalid message is logged and skipped, the stream keeps working", async () => {
     const { manager } = setup();

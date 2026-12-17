@@ -11,27 +11,43 @@ export function pageReplaySpeed(): number {
   return resolveSpeed(fromUrl, process.env.NEXT_PUBLIC_FIXTURES_SPEED);
 }
 
+/** Starts replaying one recorded stream; `onMessage` gets each raw message as JSON text. */
+export type StreamOpener = (
+  stream: string, speed: number, handlers: { onMessage: (data: string) => void; onError: () => void },
+) => { close: () => void };
+
+/** The browser's opener: the server's replay of the stream over server-sent events. */
+function eventSourceOpener(Source: typeof EventSource): StreamOpener {
+  return (stream, speed, { onMessage, onError }) => {
+    const source = new Source(fixtureStreamUrl(stream, speed));
+    source.onmessage = (ev) => onMessage(String(ev.data));
+    source.onerror = onError;
+    return source;
+  };
+}
+
 interface Command { method: string; params?: string[]; id: number }
 
 /**
- * Stands in for the browser WebSocket when `FIXTURES=1`. It speaks the slice of the Binance
+ * Stands in for a WebSocket when `FIXTURES=1`. It speaks the slice of the Binance
  * protocol `WsManager` uses (SUBSCRIBE, UNSUBSCRIBE, LIST_SUBSCRIPTIONS, each answered with
  * `{ result, id }`) and feeds every subscribed stream from the server's replay of the recording
- * (`/api/fixtures/stream`) instead of from Binance.
+ * (`/api/fixtures/stream`) instead of from Binance. The server's own sockets pass an `openStream`
+ * that plays the recording in process.
  */
 export class FixtureSocket implements WsSocket {
   onopen: ((ev: Event) => void) | null = null;
   onmessage: ((ev: MessageEvent) => void) | null = null;
   onclose: ((ev: CloseEvent) => void) | null = null;
   onerror: ((ev: Event) => void) | null = null;
-  private readonly sources = new Map<string, EventSource>();
+  private readonly sources = new Map<string, { close: () => void }>();
+  private readonly openStream: StreamOpener;
   private readonly speed: number;
-  private readonly Source: typeof EventSource;
   private closed = false;
 
-  constructor(opts: { speed?: number; EventSource?: typeof EventSource } = {}) {
+  constructor(opts: { speed?: number; EventSource?: typeof EventSource; openStream?: StreamOpener } = {}) {
     this.speed = opts.speed ?? pageReplaySpeed();
-    this.Source = opts.EventSource ?? EventSource;
+    this.openStream = opts.openStream ?? eventSourceOpener(opts.EventSource ?? EventSource);
     // A real socket opens asynchronously: the manager assigns its handlers right after creating it
     setTimeout(() => !this.closed && this.onopen?.(new Event("open")), 0);
   }
@@ -40,8 +56,9 @@ export class FixtureSocket implements WsSocket {
     const command = JSON.parse(data) as Command;
     switch (command.method) {
       case "SUBSCRIBE":
+        this.reply(command.id, null); // the ack comes before the first data message, as on Binance
         for (const stream of command.params ?? []) this.startStream(stream);
-        return this.reply(command.id, null);
+        return;
       case "UNSUBSCRIBE":
         for (const stream of command.params ?? []) this.stopStream(stream);
         return this.reply(command.id, null);
@@ -59,13 +76,14 @@ export class FixtureSocket implements WsSocket {
 
   private startStream(stream: string): void {
     if (this.sources.has(stream)) return;
-    const source = new this.Source(fixtureStreamUrl(stream, this.speed));
-    source.onmessage = (ev) => this.onmessage?.(ev);
-    source.onerror = () => {
+    const source = this.openStream(stream, this.speed, {
+      onMessage: (data) => this.onmessage?.(new MessageEvent("message", { data })),
       // EventSource would silently reconnect and restart the replay: surface the failure instead
-      this.stopStream(stream);
-      this.onerror?.(new Event("error"));
-    };
+      onError: () => {
+        this.stopStream(stream);
+        this.onerror?.(new Event("error"));
+      },
+    });
     this.sources.set(stream, source);
   }
 

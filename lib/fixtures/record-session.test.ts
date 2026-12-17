@@ -95,4 +95,24 @@ describe("recordSession", () => {
     await expect(run(30)).rejects.toThrow(/network down/);
     expect(sockets[0].closed).toBe(true);
   });
+
+  it("stores what a target's transform keeps: a whole-market frame cut to a few symbols", async () => {
+    const sockets: { handlers: SocketHandlers }[] = [];
+    const run = recordSession({
+      target: {
+        rest: [{ path: "/t", params: {}, transform: (body) => (body as { s: string }[]).filter((r) => r.s === "A") }],
+        streams: [{ route: "market", name: "!miniTicker@arr", transform: (data) => (data as { s: string }[]).filter((r) => r.s === "A") }],
+      },
+      wsBase: "wss://example", restBase: "https://rest", minutes: 1,
+      fetchJson: async () => ({ status: 200, body: [{ s: "A" }, { s: "B" }] }),
+      openSocket: (_url, handlers) => (sockets.push({ handlers }), { close: () => {} }),
+      log: () => {},
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    sockets[0].handlers.onMessage('[{"s":"A"},{"s":"B"}]');
+    await vi.advanceTimersByTimeAsync(60_000);
+    const recording = await run;
+    expect(recording.rest[0].body).toEqual([{ s: "A" }]);
+    expect(recording.ws[0].data).toEqual([{ s: "A" }]);
+  });
 });

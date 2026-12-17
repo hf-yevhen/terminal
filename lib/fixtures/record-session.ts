@@ -1,10 +1,12 @@
 import { DEFAULTS } from "@/config/defaults";
-import { Recorder, type Recording } from "./recording";
+import { Recorder, thinStreams, type Recording } from "./recording";
 
 /** What to record: REST requests once at the start, WS streams for the whole session. */
 export interface Target {
-  rest: { path: string; params: Record<string, string> }[];
-  streams: { route: "market" | "public"; name: string }[];
+  /** `transform` cuts a response before it is stored (e.g. a whole-market list down to a few symbols). */
+  rest: { path: string; params: Record<string, string>; transform?: (body: unknown) => unknown }[];
+  /** `minIntervalMs` keeps at most one message per interval of a busy stream (see `thinStreams`). */
+  streams: { route: "market" | "public"; name: string; transform?: (data: unknown) => unknown; minIntervalMs?: number }[];
 }
 
 export interface SocketHandlers {
@@ -34,7 +36,7 @@ export async function recordSession(opts: RecordSessionOptions): Promise<Recordi
   const sockets = new Set<{ close: () => void }>();
   let finished = false;
 
-  const open = (route: string, name: string): void => {
+  const open = (route: string, name: string, transform?: (data: unknown) => unknown): void => {
     const url = `${opts.wsBase.replace(/\/$/, "")}/${route}/ws/${name}`;
     const socket = opts.openSocket(url, {
       onMessage: (text) => {
@@ -44,18 +46,18 @@ export async function recordSession(opts: RecordSessionOptions): Promise<Recordi
         } catch {
           return; // not a data message
         }
-        recorder.ws(name, data);
+        recorder.ws(name, transform ? transform(data) : data);
       },
       onClose: () => {
         sockets.delete(socket);
         if (finished) return;
         log(`${name}: socket closed, reopening`);
-        setTimeout(() => !finished && open(route, name), DEFAULTS.fixtures.socketReopenMs);
+        setTimeout(() => !finished && open(route, name, transform), DEFAULTS.fixtures.socketReopenMs);
       },
     });
     sockets.add(socket);
   };
-  for (const s of target.streams) open(s.route, s.name);
+  for (const s of target.streams) open(s.route, s.name, s.transform);
 
   try {
     for (const r of target.rest) {
@@ -64,7 +66,7 @@ export async function recordSession(opts: RecordSessionOptions): Promise<Recordi
       const { status, body } = await opts.fetchJson(url);
       // A recording without its REST history cannot be replayed: fail instead of saving it
       if (status !== 200) throw new Error(`REST ${r.path} ${query} answered ${status}`);
-      recorder.rest(r.path, r.params, status, body);
+      recorder.rest(r.path, r.params, status, r.transform ? r.transform(body) : body);
       log(`REST ${r.path} ${query} -> ${status}`);
     }
 
@@ -79,5 +81,8 @@ export async function recordSession(opts: RecordSessionOptions): Promise<Recordi
     finished = true;
     for (const socket of sockets) socket.close();
   }
-  return recorder.finish();
+  const intervals = Object.fromEntries(
+    target.streams.flatMap((s) => (s.minIntervalMs === undefined ? [] : [[s.name, s.minIntervalMs]])),
+  );
+  return thinStreams(recorder.finish(), intervals);
 }

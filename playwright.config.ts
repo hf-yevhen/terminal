@@ -25,8 +25,8 @@ export default defineConfig({
     },
   ],
   // e2e runs on recorded fixtures only (PRD §0 step 3): FIXTURES=1 answers REST and the stream
-  // from fixtures/recording.jsonl, and the REST URL points at a dead port as a tripwire (the browser
-  // never opens a Binance socket in this mode; the tests that script one intercept it).
+  // from fixtures/recording.jsonl, and the server's REST and WS URLs point at a dead port as a tripwire (the browser never opens
+  // a Binance socket in this mode; the tests that script one intercept it).
   // The server is never reused, because a plain dev server would silently hit the network.
   webServer: {
     command: `bun run dev --port ${PORT}`,
@@ -37,6 +37,7 @@ export default defineConfig({
       FIXTURES: "1",
       FIXTURES_SPEED: "20",
       BINANCE_REST: "http://127.0.0.1:9",
+      BINANCE_WS: "ws://127.0.0.1:9", // the server's own sockets (the browser's default stays, for mocked tests)
     },
   },
 });

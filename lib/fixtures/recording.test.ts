@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseRecording, Recorder, serializeRecording } from "./recording";
+import { parseRecording, Recorder, serializeRecording, thinStreams } from "./recording";
 
 function fakeClock(start: number) {
   let now = start;
@@ -50,5 +50,23 @@ describe("recording file format", () => {
   it("rejects text that is not a recording", () => {
     expect(() => parseRecording("")).toThrow(/header/);
     expect(() => parseRecording('{"type":"ws","t":0}\n')).toThrow();
+  });
+});
+
+describe("thinStreams", () => {
+  it("keeps a stream's first message and then one per interval, and leaves other streams alone", () => {
+    const clock = fakeClock(0);
+    const recorder = new Recorder(clock.now);
+    for (let i = 0; i < 10; i++) {
+      recorder.ws("busy", { i });
+      recorder.ws("calm", { i });
+      clock.advance(40);
+    }
+    const thinned = thinStreams(recorder.finish(), { busy: 100 });
+
+    // busy messages at 0, 40, 80, 120, ... 360 ms: kept at 0, 120, 240, 360
+    expect(thinned.ws.filter((e) => e.stream === "busy").map((e) => e.t)).toEqual([0, 120, 240, 360]);
+    expect(thinned.ws.filter((e) => e.stream === "calm")).toHaveLength(10);
+    expect(thinned.durationMs).toBe(400);
   });
 });

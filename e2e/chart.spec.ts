@@ -1,6 +1,7 @@
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
 import rest from "../fixtures/binance/klines-BTCUSDT-5m.json";
 import stream from "../fixtures/binance/kline-stream-BTCUSDT-5m.json";
+import { forceRealWebSocket } from "./support/real-websocket";
 import { parseKlineRows } from "../lib/exchange/binance/klines";
 
 const health = (over: object = {}) => ({
@@ -15,9 +16,7 @@ const health = (over: object = {}) => ({
 // server runs with FIXTURES=1, so the page is told to use a real WebSocket for these tests; the
 // full replay path is covered by fixtures.spec.ts.
 async function mockBackend(page: Page, onSocket: (ws: WebSocketRoute, n: number) => void) {
-  await page.addInitScript(() => {
-    (window as { __REAL_WEBSOCKET__?: boolean }).__REAL_WEBSOCKET__ = true;
-  });
+  await forceRealWebSocket(page);
   const candles = parseKlineRows(rest.rows, rest.fetchedAt);
   await page.route("**/api/klines*", (route) => route.fulfill({ json: { candles } }));
   await page.route("**/api/symbols*", (route) =>
