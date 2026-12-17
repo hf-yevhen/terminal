@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CandleChart } from "@/components/chart/candle-chart";
 import { StaleFrame } from "@/components/chart/stale-frame";
+import { AssetList } from "@/components/terminal/asset-list";
 import { RestBanner } from "@/components/terminal/rest-banner";
 import { TopBar } from "@/components/terminal/top-bar";
 import { DEFAULTS } from "@/config/defaults";
@@ -11,11 +12,12 @@ import { isStale } from "@/lib/chart/stale";
 import { useBrowserClock, useHealth } from "@/lib/health/use-health";
 import type { Candle } from "@/lib/types";
 
-// Tracer: one fixed symbol on the default timeframe; the switchers and the asset list come later
-const SYMBOL = "BTCUSDT";
+// Tracer: the symbol comes from the asset list, the timeframe stays fixed until its switcher arrives
+const DEFAULT_SYMBOL = "BTCUSDT";
 
 // Layout shell of PRD §4: top bar 48 px, main chart area, right column 320 px
 export function Terminal() {
+  const [symbol, setSymbol] = useState(DEFAULT_SYMBOL);
   const [status, setStatus] = useState<FeedStatus>("connecting");
   const [lastCandle, setLastCandle] = useState<Candle | null>(null);
   const tf = DEFAULTS.chart.defaultTf;
@@ -36,19 +38,19 @@ export function Terminal() {
 
   return (
     <div className="flex h-screen min-h-0 w-full flex-col overflow-hidden">
-      <TopBar symbol={SYMBOL} tf={tf} lastPrice={lastCandle?.c ?? null} status={status} clockWarningMs={clockOffset} />
+      <TopBar symbol={symbol} tf={tf} lastPrice={lastCandle?.c ?? null} status={status} clockWarningMs={clockOffset} />
       {health && <RestBanner status={health.rest.status} retryAfterSec={health.rest.retryAfterSec} />}
       <div className="flex min-h-0 flex-1">
         <main className="relative min-w-0 flex-1" data-testid="main-chart" aria-label="График">
-          <CandleChart symbol={SYMBOL} tf={tf} onStatus={setStatus} onLastCandle={setLastCandle} onData={markData} />
+          <CandleChart symbol={symbol} tf={tf} onStatus={setStatus} onLastCandle={setLastCandle} onData={markData} />
           <StaleFrame stale={stale} />
         </main>
         <aside
-          className="w-80 shrink-0 border-l border-border p-3 text-sm text-muted-foreground"
+          className="w-80 shrink-0 border-l border-border"
           data-testid="right-column"
           aria-label="Активы"
         >
-          Список активов появится позже
+          <AssetList activeSymbol={symbol} onSelect={setSymbol} />
         </aside>
       </div>
     </div>

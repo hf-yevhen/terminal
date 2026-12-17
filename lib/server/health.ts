@@ -2,6 +2,12 @@ import type { ClockState } from "@/lib/clock/clock-sync";
 import type { RestState } from "@/lib/exchange/binance/rate-limiter";
 import type { WsRouteHealth } from "@/lib/ws/ws-manager";
 
+export interface ScreenerStats {
+  started: boolean;
+  /** Symbols in the asset list / screener. */
+  symbols: number;
+}
+
 export type WsHealth = WsRouteHealth & { name: string };
 
 export interface HealthInput {
@@ -9,6 +15,7 @@ export interface HealthInput {
   ws: WsHealth[];
   rest: RestState;
   clock: ClockState;
+  screener: ScreenerStats;
   memory: { rss: number; heapUsed: number };
 }
 
@@ -18,6 +25,7 @@ export interface Health {
   ws: WsHealth[];
   rest: RestState;
   clock: ClockState;
+  screener: ScreenerStats;
   memory: { rssMb: number; heapUsedMb: number };
   warnings: string[];
 }
@@ -25,18 +33,20 @@ export interface Health {
 const MB = 1024 * 1024;
 
 /** Payload of `GET /api/health` (PRD §15 «Наблюдаемость»), assembled from plain state snapshots. */
-export function buildHealth({ now, ws, rest, clock, memory }: HealthInput): Health {
+export function buildHealth({ now, ws, rest, clock, screener, memory }: HealthInput): Health {
   const warnings: string[] = [];
   if (clock.warning) warnings.push(`clock offset against the exchange is ${Math.round(clock.offsetMs ?? 0)} ms (> 1 s)`);
   if (rest.status === "banned") warnings.push(`Binance REST is stopped by an IP ban for ${rest.retryAfterSec} s`);
   if (rest.status === "paused") warnings.push(`Binance REST is paused by a 429 for ${rest.retryAfterSec} s`);
   for (const w of ws) if (w.status === "down") warnings.push(`WebSocket ${w.name}/${w.route} is down`);
+  if (!screener.started) warnings.push("the screener engine is not running");
   return {
     status: warnings.length === 0 ? "ok" : "degraded",
     time: now,
     ws,
     rest,
     clock,
+    screener,
     memory: { rssMb: Math.round(memory.rss / MB), heapUsedMb: Math.round(memory.heapUsed / MB) },
     warnings,
   };

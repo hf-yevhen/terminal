@@ -41,6 +41,8 @@ export const DEFAULTS = {
   // Binance REST adapter (PRD §2)
   rest: {
     exchangeInfoCacheMin: 60,
+    // `ticker/24hr` for all symbols: the asset list's start-up numbers (PRD §9)
+    tickers24hCacheSec: 30,
     // Back-off after HTTP 429/418 when Binance sends no Retry-After
     defaultBackoffSec: 60,
     // Binance IP limits (PRD §2): `exchangeInfo.rateLimits` overrides these at runtime
@@ -81,6 +83,12 @@ export const DEFAULTS = {
   },
 
   screener: {
+    // Per-second price ring per symbol (PRD §3): 360 points hold the 5m window plus a minute of slack
+    priceBufferSec: 360,
+    // Window of the «изменение за 5m» column of the asset list (PRD §9)
+    change5mSec: 300,
+    // Pause before a failed exchangeInfo / 24h load is tried again
+    loadRetrySec: 5,
     breakout: {
       lookback: 20,
       atrPeriod: 14,
@@ -97,6 +105,18 @@ export const DEFAULTS = {
   impulse: {
     // Impulse scans wider than the Universe: no listing-age or warm-up filters
     minQuoteVol24h: 10_000_000,
+  },
+
+  // SSE `/api/stream` (PRD §3, §10.5)
+  stream: { tickersMs: 1000, heartbeatSec: 15 },
+
+  // Right-column asset list (PRD §9)
+  assets: {
+    // Hide symbols below this 24h turnover
+    minQuoteVol24h: 10_000_000,
+    // Price cell highlight after a change
+    flashMs: 300,
+    rowHeightPx: 28,
   },
 
   candidates: { topSr: 30 },

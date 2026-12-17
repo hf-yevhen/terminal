@@ -9,6 +9,7 @@ const base: HealthInput = {
     futuresData: { used: 4, limit: 1000, windowSec: 300 },
   },
   clock: { offsetMs: 40, syncedAt: 990_000, warning: false },
+  screener: { started: true, symbols: 517 },
   memory: { rss: 200 * 1024 * 1024, heapUsed: 80 * 1024 * 1024 },
 };
 
@@ -20,6 +21,7 @@ describe("buildHealth (PRD §15 «Наблюдаемость»)", () => {
     expect(h.rest.weightLimit1m).toBe(2400);
     expect(h.clock.offsetMs).toBe(40);
     expect(h.memory).toEqual({ rssMb: 200, heapUsedMb: 80 });
+    expect(h.screener).toEqual({ started: true, symbols: 517 });
     expect(h.time).toBe(1_000_000);
     expect(h.status).toBe("ok");
     expect(h.warnings).toEqual([]);
@@ -39,6 +41,12 @@ describe("buildHealth (PRD §15 «Наблюдаемость»)", () => {
     });
     expect(h.status).toBe("degraded");
     expect(h.warnings).toHaveLength(2);
+  });
+
+  test("a screener engine that is not running is a warning", () => {
+    expect(buildHealth({ ...base, screener: { started: false, symbols: 0 } }).warnings).toEqual([
+      expect.stringContaining("screener"),
+    ]);
   });
 
   test("no WebSocket connections on the server yet is fine", () => {
