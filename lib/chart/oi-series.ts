@@ -1,8 +1,10 @@
 import type { LineData, UTCTimestamp, WhitespaceData } from "lightweight-charts";
 import { DEFAULTS } from "@/config/defaults";
 import type { OIPoint } from "@/lib/types";
+import type { VolumeUnit } from "./volume-series";
 
-export type OiUnit = "usdt" | "coins";
+/** Same two units as volume: USDT or coins. */
+export type OiUnit = VolumeUnit;
 
 const valueOf = (p: OIPoint, unit: OiUnit) => (unit === "usdt" ? p.oiUsdt : p.oi);
 const seconds = (t: number) => (t / 1000) as UTCTimestamp;
@@ -10,14 +12,16 @@ const seconds = (t: number) => (t / 1000) as UTCTimestamp;
 /**
  * Line data of the OI pane. A period Binance skipped (no trades) becomes one whitespace point, so the
  * line breaks there instead of being interpolated (PRD §8). `stepMs` is the series' own period, 5m on the
- * 1m chart; live points, which are closer together, never create a gap.
+ * 1m chart; live points, which are closer together, never create a gap. Binance publishes the newest period
+ * late, so one missing period before the newest (live) point is no gap either.
  */
 export function buildOiSeries(
   points: OIPoint[], unit: OiUnit, stepMs: number,
 ): (LineData<UTCTimestamp> | WhitespaceData<UTCTimestamp>)[] {
   const data: (LineData<UTCTimestamp> | WhitespaceData<UTCTimestamp>)[] = [];
   points.forEach((p, i) => {
-    if (i > 0 && p.t - points[i - 1].t > stepMs) data.push({ time: seconds(points[i - 1].t + stepMs) });
+    const allowed = i === points.length - 1 ? 2 * stepMs : stepMs;
+    if (i > 0 && p.t - points[i - 1].t > allowed) data.push({ time: seconds(points[i - 1].t + stepMs) });
     data.push({ time: seconds(p.t), value: valueOf(p, unit) });
   });
   return data;

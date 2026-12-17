@@ -29,7 +29,8 @@ export class ChartPanes {
   private readonly sma: ISeriesApi<"Line">;
   private readonly oi: ISeriesApi<"Line">;
   private hasTail = false;
-  private drawn = false;
+  /** Bars on the volume series now; a change in their number (new candle, older page) means a full redraw. */
+  private drawnBars = 0;
   private lastView: ReturnType<typeof buildVolumeView> | null = null;
 
   constructor(private readonly chart: IChartApi) {
@@ -54,19 +55,25 @@ export class ChartPanes {
     }
     const view = buildVolumeView(candles, opts);
     this.lastView = view;
-    if (opts.full || !this.drawn) {
+    // A new candle also redraws: the bar that was forming may have been highlighted by its projection
+    const full = opts.full || view.bars.length !== this.drawnBars;
+    if (full) {
       this.bars.setData(view.bars);
       this.sma.setData(view.sma);
-      this.drawn = true;
+      this.drawnBars = view.bars.length;
     } else {
       this.bars.update(view.bars[view.bars.length - 1]);
       this.sma.update(view.sma[view.sma.length - 1]);
     }
-    if (view.projection) {
+    if (full) {
+      // The tail may belong to a candle of another timeframe: lightweight-charts refuses an update older than its newest point
+      this.projection.setData(view.projection ? [view.projection] : []);
+      this.hasTail = view.projection !== null;
+    } else if (view.projection) {
       this.projection.update(view.projection);
       this.hasTail = true;
     } else if (this.hasTail) {
-      this.projection.setData([]); // the candle closed or the next one started: the tail goes
+      this.projection.setData([]); // the candle closed: the tail goes
       this.hasTail = false;
     }
   }
@@ -75,15 +82,16 @@ export class ChartPanes {
     this.bars.setData([]);
     this.sma.setData([]);
     this.projection.setData([]);
-    this.drawn = this.hasTail = false;
+    this.drawnBars = 0;
+    this.hasTail = false;
     this.lastView = null;
   }
 
-  volumeReadout(candles: Candle[], unit: VolumeUnit): VolumeReadout | null {
-    const last = candles.at(-1);
+  /** Newest volume bar and its SMA20 as last drawn; null while nothing is drawn. */
+  volumeReadout(): VolumeReadout | null {
+    const bar = this.lastView?.bars.at(-1);
     const sma = this.lastView?.sma.at(-1);
-    if (!last) return null;
-    return { value: unit === "usdt" ? last.qv : last.v, sma: sma && "value" in sma ? sma.value : null };
+    return bar ? { value: bar.value, sma: sma && "value" in sma ? sma.value : null } : null;
   }
 
   /**

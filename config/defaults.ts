@@ -53,7 +53,7 @@ export const DEFAULTS = {
     // `/fapi/v1/openInterest` poll of the active symbol
     livePollSec: 10,
     // Legend: change of OI over this many candles, in %
-    deltaCandles: [1, 3, 12],
+    deltaCandles: [1, 3, 12] as const,
   },
 
   // Binance REST adapter (PRD §2)

@@ -18,6 +18,7 @@ import { ChartPanes } from "@/lib/chart/chart-panes";
 import { tfMs } from "@/lib/chart/countdown";
 import type { LiveTicker } from "@/lib/chart/live-ticker";
 import { OiFeed } from "@/lib/chart/oi-feed";
+import { oiPeriod } from "@/lib/exchange/binance/open-interest";
 import type { OiUnit } from "@/lib/chart/oi-series";
 import { priceFormatFromTickSize } from "@/lib/chart/price-format";
 import { DOWN_COLOR, priceLineState, UP_COLOR } from "@/lib/chart/price-line";
@@ -71,7 +72,7 @@ export function CandleChart({ symbol, tf, ticker, clockOffsetMs = 0, onStatus, o
   const [cache] = useState(() => new SeriesCache());
 
   // Open interest of the shown symbol and timeframe (PRD §8); the 1m chart shows Binance's 5m series
-  const oiStepMs = tfMs(tf === "1m" ? "5m" : tf);
+  const oiStepMs = tfMs(oiPeriod(tf));
   // The getters below read refs and the clock, but only when the feed polls (timers), never while rendering
   /* eslint-disable react-hooks/refs, react-hooks/purity */
   const oiFeed = useMemo(
@@ -133,14 +134,15 @@ export function CandleChart({ symbol, tf, ticker, clockOffsetMs = 0, onStatus, o
       panes.setVolume(candles, { unit: volumeUnit, tfMs: tfMs(tf), nowMs: Date.now() + clockOffsetRef.current, full });
       container.dataset.volumeBars = String(candles.length);
       container.dataset.volumeUnit = volumeUnit;
-      container.dataset.volumeLast = String(panes.volumeReadout(candles, volumeUnit)?.value ?? "");
+      container.dataset.volumeLast = String(panes.volumeReadout()?.value ?? "");
     };
     drawVolumeRef.current = draw;
-    draw(true);
+    // After a timeframe change the shown candles are still the old ones until the feed delivers: it draws then
+    if (container.dataset.key?.endsWith(`|${tf}`)) draw(true);
     // The projection grows with the clock even when no trade comes; legends and pane geometry follow here too
     const timer = setInterval(() => {
       draw(false);
-      const readout = panes.volumeReadout(shownRef.current, volumeUnit);
+      const readout = panes.volumeReadout();
       setVolumeReadout((prev) =>
         prev.value === (readout?.value ?? null) && prev.sma === (readout?.sma ?? null)
           ? prev : { value: readout?.value ?? null, sma: readout?.sma ?? null });

@@ -9,6 +9,7 @@ import type { VolumeUnit } from "@/lib/chart/volume-series";
 const EMPTY: OiSnapshot = { points: [], loaded: false, exhausted: false };
 const noop = () => () => {};
 const DASH = "—";
+const UNIT_OPTIONS: ["usdt" | "coins", string][] = [["usdt", "USDT"], ["coins", "монеты"]];
 
 const legendBox = "pointer-events-none absolute left-2 z-10 flex items-center gap-3 rounded bg-background/70 px-2 py-0.5 text-xs text-muted-foreground";
 
@@ -52,7 +53,7 @@ export function VolumeLegend({ top, unit, onUnitChange, value, sma }: VolumeLege
       <span>SMA20 <span className="font-mono tabular-nums" data-testid="volume-sma">{sma === null ? DASH : formatCompact(sma)}</span></span>
       <UnitToggle
         testId="volume-unit" value={unit} onChange={onUnitChange}
-        options={[["usdt", "USDT"], ["coins", "монеты"]]}
+        options={UNIT_OPTIONS}
       />
     </div>
   );
@@ -87,7 +88,7 @@ export function OiLegend({ top, feed, unit, onUnitChange, candleMs, stepMs }: Oi
       {(snapshot.exhausted || empty) && <span data-testid="oi-no-data">нет данных</span>}
       <UnitToggle
         testId="oi-unit" value={unit} onChange={onUnitChange}
-        options={[["usdt", "USDT"], ["coins", "монеты"]]}
+        options={UNIT_OPTIONS}
       />
     </div>
   );

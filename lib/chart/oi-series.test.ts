@@ -66,3 +66,16 @@ describe("compact numbers for the OI axis and legend", () => {
     [5_096_511_756, "5.10B"], [113_140.31, "113.14K"], [12_345_678, "12.35M"], [950, "950"], [0.5, "0.5"],
   ])("%d → %s", (value, text) => expect(formatCompact(value)).toBe(text));
 });
+
+describe("the live edge", () => {
+  test("Binance publishes the newest period late, so a hole of one missing period before the live point is not a gap", () => {
+    // history ends at minute 5, the live point is on the forming candle at minute 15; minute 10 is not published yet
+    const points = [pt(0, 1000), pt(5, 1100), pt(15, 1150)];
+    expect(buildOiSeries(points, "usdt", 5 * M).every((p) => "value" in p)).toBe(true);
+  });
+
+  test("a bigger hole before the live point is still a gap", () => {
+    const points = [pt(0, 1000), pt(5, 1100), pt(25, 1150)];
+    expect(buildOiSeries(points, "usdt", 5 * M).map((p) => "value" in p)).toEqual([true, true, false, true]);
+  });
+});
