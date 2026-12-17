@@ -35,6 +35,7 @@ export class CandleFeed {
   private buffer: Candle[] = [];
   private series: Candle[] | null = null;
   private stopped = false;
+  private failed = false;
 
   constructor(private readonly opts: CandleFeedOptions) {}
 
@@ -44,8 +45,8 @@ export class CandleFeed {
     const socket = opts.createSocket(opts.streamUrl);
     this.socket = socket;
     socket.onmessage = (ev) => this.handleMessage(ev.data);
-    socket.onclose = () => this.fail("disconnected");
-    socket.onerror = () => this.fail("error");
+    socket.onclose = () => this.reportFailure("disconnected");
+    socket.onerror = () => this.reportFailure("error");
 
     opts.fetchHistory().then(
       (history) => {
@@ -54,14 +55,22 @@ export class CandleFeed {
         this.buffer = [];
         this.series = merged;
         opts.onSnapshot(merged);
-        opts.onStatus("live");
+        // The socket may have died while history was loading: keep that status, never claim «live»
+        if (!this.failed) opts.onStatus("live");
       },
-      () => this.fail("error"),
+      () => {
+        this.reportFailure("error");
+        this.closeSocket(); // nothing to merge the buffer into, so stop buffering
+      },
     );
   }
 
   stop(): void {
     this.stopped = true;
+    this.closeSocket();
+  }
+
+  private closeSocket(): void {
     const socket = this.socket;
     this.socket = null;
     if (socket) {
@@ -70,8 +79,11 @@ export class CandleFeed {
     }
   }
 
-  private fail(status: FeedStatus): void {
-    if (!this.stopped) this.opts.onStatus(status);
+  /** The first failure wins: an `error` event is followed by `close`, which must not overwrite it. */
+  private reportFailure(status: FeedStatus): void {
+    if (this.stopped || this.failed) return;
+    this.failed = true;
+    this.opts.onStatus(status);
   }
 
   private handleMessage(data: unknown): void {

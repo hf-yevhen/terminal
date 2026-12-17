@@ -15,8 +15,9 @@ import { fetchKlines, fetchTickSize } from "@/lib/chart/api-client";
 import { CandleFeed, type FeedStatus } from "@/lib/chart/candle-feed";
 import { priceFormatFromTickSize } from "@/lib/chart/price-format";
 import { formatCrosshairTime, formatTickMark } from "@/lib/chart/time-format";
-import { defaultLogicalRange, HISTORY_BARS } from "@/lib/chart/viewport";
-import { BINANCE_WS } from "@/lib/exchange/binance/endpoints";
+import { defaultLogicalRange } from "@/lib/chart/viewport";
+import { DEFAULTS } from "@/config/defaults";
+import { BINANCE_WS } from "@/lib/exchange/binance/ws-endpoint";
 import { klineStreamUrl } from "@/lib/exchange/binance/kline-stream";
 import type { Candle, TF } from "@/lib/types";
 
@@ -55,7 +56,7 @@ export function CandleChart({ symbol, tf, onStatus, onLastCandle }: CandleChartP
       grid: { vertLines: { color: "#1f2328" }, horzLines: { color: "#1f2328" } },
       rightPriceScale: { borderColor: "#2a2e35" },
       timeScale: {
-        borderColor: "#2a2e35", timeVisible: true, rightOffset: 12,
+        borderColor: "#2a2e35", timeVisible: true, rightOffset: DEFAULTS.chart.rightOffsetBars,
         tickMarkFormatter: (time: Time, type: TickMarkType) =>
           formatTickMark(time as number, type === TickMarkType.Year || type === TickMarkType.Month || type === TickMarkType.DayOfMonth),
       },
@@ -75,12 +76,15 @@ export function CandleChart({ symbol, tf, onStatus, onLastCandle }: CandleChartP
   // tickSize of the symbol drives the price axis precision; a stale answer is aborted on symbol change
   useEffect(() => {
     const controller = new AbortController();
-    fetchTickSize(symbol, controller.signal).then(
-      (tickSize) => {
-        if (tickSize) seriesRef.current?.applyOptions({ priceFormat: priceFormatFromTickSize(tickSize) });
-      },
-      () => {},
-    );
+    fetchTickSize(symbol, controller.signal)
+      .then((tickSize) => {
+        if (tickSize === null) throw new Error(`${symbol} is not in the symbol universe`);
+        seriesRef.current?.applyOptions({ priceFormat: priceFormatFromTickSize(tickSize) });
+      })
+      .catch((error: unknown) => {
+        // Without a tickSize the axis keeps lightweight-charts' default precision
+        if (!controller.signal.aborted) console.warn(`tickSize of ${symbol} unavailable:`, error);
+      });
     return () => controller.abort();
   }, [symbol]);
 
@@ -95,7 +99,7 @@ export function CandleChart({ symbol, tf, onStatus, onLastCandle }: CandleChartP
       symbol, tf,
       streamUrl: klineStreamUrl(BINANCE_WS, symbol, tf),
       createSocket: (url) => new WebSocket(url),
-      fetchHistory: () => fetchKlines(symbol, tf, HISTORY_BARS, controller.signal),
+      fetchHistory: () => fetchKlines(symbol, tf, DEFAULTS.chart.historyBars, controller.signal),
       onSnapshot: (candles) => {
         series.setData(candles.map(toBar));
         chart.timeScale().setVisibleLogicalRange(defaultLogicalRange(candles.length));

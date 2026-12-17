@@ -9,10 +9,9 @@ test.each([[1, 1], [99, 1], [100, 2], [499, 2], [500, 5], [1000, 5], [1001, 10],
 
 test("records the used weight from the Binance header", () => {
   const t = new WeightTracker();
-  t.record(new Headers({ "X-MBX-USED-WEIGHT-1M": "17" }), 1000);
+  t.record(new Headers({ "X-MBX-USED-WEIGHT-1M": "17" }));
   expect(t.usedWeight1m).toBe(17);
-  expect(t.observedAt).toBe(1000);
-  t.record(new Headers(), 2000);
+  t.record(new Headers());
   expect(t.usedWeight1m).toBe(17);
 });
 

@@ -1,7 +1,7 @@
 import { z } from "zod";
+import { decimal } from "./zod";
 import type { Candle, TF } from "@/lib/types";
 
-const decimal = z.string().transform(Number).pipe(z.number().finite());
 
 /** `<symbol>@kline_<tf>` event (PRD §2). Unknown fields are ignored. */
 const klineEvent = z.object({

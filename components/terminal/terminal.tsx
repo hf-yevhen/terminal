@@ -13,15 +13,15 @@ const SYMBOL = "BTCUSDT";
 // Layout shell of PRD §4: top bar 48 px, main chart area, right column 320 px
 export function Terminal() {
   const [status, setStatus] = useState<FeedStatus>("connecting");
-  const [last, setLast] = useState<Candle | null>(null);
+  const [lastCandle, setLastCandle] = useState<Candle | null>(null);
   const tf = DEFAULTS.chart.defaultTf;
 
   return (
     <div className="flex h-screen min-h-0 w-full flex-col overflow-hidden">
-      <TopBar symbol={SYMBOL} tf={tf} lastPrice={last?.c ?? null} status={status} />
+      <TopBar symbol={SYMBOL} tf={tf} lastPrice={lastCandle?.c ?? null} status={status} />
       <div className="flex min-h-0 flex-1">
         <main className="relative min-w-0 flex-1" data-testid="main-chart" aria-label="График">
-          <CandleChart symbol={SYMBOL} tf={tf} onStatus={setStatus} onLastCandle={setLast} />
+          <CandleChart symbol={SYMBOL} tf={tf} onStatus={setStatus} onLastCandle={setLastCandle} />
         </main>
         <aside
           className="w-80 shrink-0 border-l border-border p-3 text-sm text-muted-foreground"

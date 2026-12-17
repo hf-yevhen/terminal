@@ -33,6 +33,16 @@ export const DEFAULTS = {
   chart: {
     defaultTf: "5m" as TF,
     historyBars: 1000,
+    // Default zoom (PRD §5): the last ~150 candles plus ≈12 bars of right offset for the book strip and Fibo labels
+    visibleBars: 150,
+    rightOffsetBars: 12,
+  },
+
+  // Binance REST adapter (PRD §2)
+  rest: {
+    exchangeInfoCacheMin: 60,
+    // Back-off after HTTP 429/418 when Binance sends no Retry-After
+    defaultBackoffSec: 60,
   },
 
   book: {

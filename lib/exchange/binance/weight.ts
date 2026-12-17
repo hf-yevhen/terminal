@@ -1,3 +1,5 @@
+import { DEFAULTS } from "@/config/defaults";
+
 const HEADER = "x-mbx-used-weight-1m";
 
 /**
@@ -6,20 +8,18 @@ const HEADER = "x-mbx-used-weight-1m";
  */
 export class WeightTracker {
   usedWeight1m = 0;
-  observedAt = 0;
   blockedUntil = 0;
 
-  record(headers: Headers, nowMs: number): void {
+  record(headers: Headers): void {
     const used = Number(headers.get(HEADER));
     if (headers.has(HEADER) && Number.isFinite(used)) {
       this.usedWeight1m = used;
-      this.observedAt = nowMs;
     }
   }
 
-  /** Stop sending requests for `retryAfterSec` (Retry-After of a 429/418, default 60 s). */
+  /** Stop sending requests for `retryAfterSec` (Retry-After of a 429/418, `rest.defaultBackoffSec` if absent). */
   blockFor(retryAfterSec: number | null, nowMs: number): void {
-    const sec = retryAfterSec !== null && retryAfterSec > 0 ? retryAfterSec : 60;
+    const sec = retryAfterSec !== null && retryAfterSec > 0 ? retryAfterSec : DEFAULTS.rest.defaultBackoffSec;
     this.blockedUntil = Math.max(this.blockedUntil, nowMs + sec * 1000);
   }
 

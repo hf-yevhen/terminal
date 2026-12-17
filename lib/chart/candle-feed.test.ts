@@ -87,6 +87,33 @@ describe("CandleFeed", () => {
     expect(log.statuses.at(-1)).toBe("disconnected");
   });
 
+  test("a socket that dies while history loads never reports live", async () => {
+    let resolveHistory!: (c: Candle[]) => void;
+    const { socket, log, feed } = setup(() => new Promise((r) => (resolveHistory = r)));
+    feed.start();
+    socket.onclose?.(new CloseEvent("close"));
+    resolveHistory(history);
+    await tick();
+    expect(log.snapshots).toHaveLength(1); // the loaded history is still shown
+    expect(log.statuses).toEqual(["connecting", "disconnected"]);
+  });
+
+  test("an error event is not overwritten by the close that follows it", async () => {
+    const { socket, log, feed } = setup(() => Promise.resolve(history));
+    feed.start();
+    await tick();
+    socket.onerror?.(new Event("error"));
+    socket.onclose?.(new CloseEvent("close"));
+    expect(log.statuses).toEqual(["connecting", "live", "error"]);
+  });
+
+  test("a failed history request closes the socket", async () => {
+    const { socket, feed } = setup(() => Promise.reject(new Error("503")));
+    feed.start();
+    await tick();
+    expect(socket.closed).toBe(true);
+  });
+
   test("stop closes the socket and silences late callbacks", async () => {
     let resolveHistory!: (c: Candle[]) => void;
     const { socket, log, feed } = setup(() => new Promise((r) => (resolveHistory = r)));
