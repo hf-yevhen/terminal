@@ -1,45 +1,54 @@
-import { describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import rest from "@/fixtures/binance/klines-BTCUSDT-5m.json";
 import stream from "@/fixtures/binance/kline-stream-BTCUSDT-5m.json";
 import { parseKlineRows } from "@/lib/exchange/binance/klines";
 import type { Candle } from "@/lib/types";
-import { CandleFeed, type FeedStatus, type SocketLike } from "./candle-feed";
+import { FakeWsServer } from "@/lib/ws/testing/fake-ws-server";
+import { WsManager } from "@/lib/ws/ws-manager";
+import { CandleFeed, type FeedStatus } from "./candle-feed";
 
-class FakeSocket implements SocketLike {
-  onmessage: SocketLike["onmessage"] = null;
-  onclose: SocketLike["onclose"] = null;
-  onerror: SocketLike["onerror"] = null;
-  closed = false;
-  close() { this.closed = true; }
-  emit(payload: unknown) { this.onmessage?.(new MessageEvent("message", { data: JSON.stringify(payload) })); }
-}
-
+const STEP = 300_000;
 const history = parseKlineRows(rest.rows, rest.fetchedAt);
+const advance = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+const quietLog = { info: vi.fn(), warn: vi.fn() };
 
-function setup(fetchHistory: () => Promise<Candle[]>) {
-  const socket = new FakeSocket();
-  const log = { snapshots: [] as Candle[][], updates: [] as Candle[], statuses: [] as FeedStatus[] };
-  const feed = new CandleFeed({
-    symbol: "BTCUSDT", tf: "5m", streamUrl: "wss://example/stream",
-    createSocket: () => socket, fetchHistory,
-    onSnapshot: (c) => log.snapshots.push(c), onUpdate: (c) => log.updates.push(c),
-    onStatus: (s) => log.statuses.push(s),
+let server: FakeWsServer;
+beforeEach(() => {
+  vi.useFakeTimers();
+  server = new FakeWsServer();
+  quietLog.warn.mockClear();
+});
+afterEach(() => vi.useRealTimers());
+
+function setup(fetchHistory: (limit: number) => Promise<Candle[]>) {
+  const manager = new WsManager({
+    baseUrl: "wss://fake.test", createSocket: server.createSocket, log: quietLog, random: () => 0.5,
   });
-  return { socket, log, feed };
+  const log = {
+    snapshots: [] as Candle[][], repairs: [] as Candle[][], updates: [] as Candle[],
+    statuses: [] as FeedStatus[], data: [] as number[],
+  };
+  const feed = new CandleFeed({
+    symbol: "BTCUSDT", tf: "5m", stream: manager, fetchHistory, log: quietLog,
+    onSnapshot: (c) => log.snapshots.push(c), onRepair: (c) => log.repairs.push(c),
+    onUpdate: (c) => log.updates.push(c), onStatus: (s) => log.statuses.push(s),
+    onData: (at) => log.data.push(at),
+  });
+  return { manager, feed, log };
 }
-const tick = () => new Promise((r) => setTimeout(r, 0));
 
-describe("CandleFeed", () => {
+describe("history load and live updates", () => {
   test("a candle closing during the history load is not lost", async () => {
     let resolveHistory!: (c: Candle[]) => void;
-    const { socket, log, feed } = setup(() => new Promise((r) => (resolveHistory = r)));
+    const { log, feed } = setup(() => new Promise((r) => (resolveHistory = r)));
     feed.start();
+    await advance(100);
     // Stream events arrive while the REST request is still in flight
-    for (const e of stream.events) socket.emit(e);
+    for (const e of stream.events) server.push("market", e);
     expect(log.snapshots).toHaveLength(0);
 
     resolveHistory(history);
-    await tick();
+    await advance(0);
 
     expect(log.snapshots).toHaveLength(1);
     const snap = log.snapshots[0];
@@ -51,78 +60,191 @@ describe("CandleFeed", () => {
     expect(log.updates).toHaveLength(0);
   });
 
-  test("after the snapshot every event goes to onUpdate", async () => {
-    const { socket, log, feed } = setup(() => Promise.resolve(history));
+  test("after the snapshot every event goes to onUpdate and onData", async () => {
+    const { log, feed } = setup(() => Promise.resolve(history));
     feed.start();
-    await tick();
-    socket.emit(stream.events[3]);
-    socket.emit(stream.events[4]);
+    await advance(100);
+    server.push("market", stream.events[3]);
+    server.push("market", stream.events[4]);
     expect(log.updates.map((c) => c.t)).toEqual([stream.events[3].k.t, stream.events[4].k.t]);
+    expect(log.data).toHaveLength(2);
   });
 
   test("ignores other symbols, other timeframes and non-kline frames", async () => {
-    const { socket, log, feed } = setup(() => Promise.resolve(history));
+    const { log, feed } = setup(() => Promise.resolve(history));
     feed.start();
-    await tick();
-    socket.emit({ ...stream.events[0], s: "ETHUSDT" });
-    socket.emit({ ...stream.events[0], k: { ...stream.events[0].k, i: "15m" } });
-    socket.emit({ result: null, id: 1 });
-    socket.onmessage?.(new MessageEvent("message", { data: "not json" }));
+    await advance(100);
+    server.push("market", { ...stream.events[0], s: "ETHUSDT" });
+    server.push("market", { ...stream.events[0], k: { ...stream.events[0].k, i: "15m" } });
+    server.push("market", { result: null, id: 1 });
+    expect(log.updates).toHaveLength(0);
+    expect(log.data).toHaveLength(0);
+  });
+
+  test("an event for a candle older than the last one is dropped (the chart can only update the newest bar)", async () => {
+    const { log, feed } = setup(() => Promise.resolve(history));
+    feed.start();
+    await advance(100);
+    server.push("market", { ...stream.events[0], k: { ...stream.events[0].k, t: history[10].t } });
     expect(log.updates).toHaveLength(0);
   });
 
-  test("a failed history request reports an error", async () => {
-    const { log, feed } = setup(() => Promise.reject(new Error("503")));
+  test("invalid messages are logged and skipped, the stream keeps going", async () => {
+    const { log, feed } = setup(() => Promise.resolve(history));
     feed.start();
-    await tick();
+    await advance(100);
+    server.push("market", "not json at all");
+    server.push("market", { ...stream.events[0], k: { ...stream.events[0].k, c: "NaN?" } });
+    server.push("market", stream.events[3]);
+    expect(quietLog.warn).toHaveBeenCalledTimes(2);
+    expect(log.updates).toHaveLength(1);
+    expect(server.live).toHaveLength(1);
+    expect(log.statuses.at(-1)).toBe("live");
+  });
+
+  test("a failed history request reports an error and is retried until it works", async () => {
+    const fetchHistory = vi.fn<(limit: number) => Promise<Candle[]>>()
+      .mockRejectedValueOnce(new Error("503"))
+      .mockRejectedValueOnce(new Error("503"))
+      .mockResolvedValue(history);
+    const { log, feed } = setup(fetchHistory);
+    feed.start();
+    await advance(100);
     expect(log.statuses).toEqual(["connecting", "error"]);
     expect(log.snapshots).toHaveLength(0);
+
+    await advance(4000); // backoff 1 s + 2 s
+    expect(fetchHistory).toHaveBeenCalledTimes(3);
+    expect(log.snapshots).toHaveLength(1);
+    expect(log.statuses).toEqual(["connecting", "error", "live"]);
   });
 
-  test("a closed socket reports disconnected", async () => {
-    const { socket, log, feed } = setup(() => Promise.resolve(history));
-    feed.start();
-    await tick();
-    socket.onclose?.(new CloseEvent("close"));
-    expect(log.statuses.at(-1)).toBe("disconnected");
-  });
-
-  test("a socket that dies while history loads never reports live", async () => {
+  test("stop unsubscribes, closes the connection and silences late callbacks", async () => {
     let resolveHistory!: (c: Candle[]) => void;
-    const { socket, log, feed } = setup(() => new Promise((r) => (resolveHistory = r)));
+    const { log, feed } = setup(() => new Promise((r) => (resolveHistory = r)));
     feed.start();
-    socket.onclose?.(new CloseEvent("close"));
-    resolveHistory(history);
-    await tick();
-    expect(log.snapshots).toHaveLength(1); // the loaded history is still shown
-    expect(log.statuses).toEqual(["connecting", "disconnected"]);
-  });
-
-  test("an error event is not overwritten by the close that follows it", async () => {
-    const { socket, log, feed } = setup(() => Promise.resolve(history));
-    feed.start();
-    await tick();
-    socket.onerror?.(new Event("error"));
-    socket.onclose?.(new CloseEvent("close"));
-    expect(log.statuses).toEqual(["connecting", "live", "error"]);
-  });
-
-  test("a failed history request closes the socket", async () => {
-    const { socket, feed } = setup(() => Promise.reject(new Error("503")));
-    feed.start();
-    await tick();
-    expect(socket.closed).toBe(true);
-  });
-
-  test("stop closes the socket and silences late callbacks", async () => {
-    let resolveHistory!: (c: Candle[]) => void;
-    const { socket, log, feed } = setup(() => new Promise((r) => (resolveHistory = r)));
-    feed.start();
+    await advance(100);
     feed.stop();
     resolveHistory(history);
-    await tick();
-    expect(socket.closed).toBe(true);
+    await advance(100);
+    expect(server.live).toHaveLength(0);
     expect(log.snapshots).toHaveLength(0);
     expect(log.statuses).toEqual(["connecting"]);
+  });
+});
+
+// A market whose clock the tests drive: REST returns what exists "now", the stream gets events on demand
+function market(startT: number) {
+  const bar = (t: number, now: number): Candle => ({
+    t, o: 100, h: 101, l: 99, c: 100 + ((t / STEP) % 7), v: 1, qv: 100, takerBuyQv: 50, trades: 5,
+    closed: t + STEP <= now,
+  });
+  const restCandles = (limit: number): Candle[] => {
+    const now = Date.now();
+    const last = Math.floor(now / STEP) * STEP;
+    return Array.from({ length: limit }, (_, i) => bar(last - (limit - 1 - i) * STEP, now)).filter((c) => c.t >= startT);
+  };
+  const event = (c: Candle) => ({
+    e: "kline", E: Date.now(), s: "BTCUSDT",
+    k: { t: c.t, i: "5m", x: c.closed, n: c.trades, o: String(c.o), h: String(c.h), l: String(c.l), c: String(c.c),
+      v: String(c.v), q: String(c.qv), Q: String(c.takerBuyQv) },
+  });
+  const forming = () => restCandles(1)[0];
+  return { restCandles, event, forming };
+}
+
+describe("resilience (PRD §5 step 6, §15)", () => {
+  const T0 = 1_800_000_000_000 - (1_800_000_000_000 % STEP);
+  const noGaps = (candles: Candle[]) => candles.forEach((c, i) => i > 0 && expect(c.t - candles[i - 1].t).toBe(STEP));
+
+  test("forced disconnect: indicator goes yellow, the last 50 candles are reloaded, then live", async () => {
+    vi.setSystemTime(T0 + 60_000);
+    const m = market(T0 - 100 * STEP);
+    const fetchHistory = vi.fn(async (limit: number) => m.restCandles(limit));
+    const { log, feed } = setup(fetchHistory);
+    feed.start();
+    await advance(100);
+    expect(log.statuses.at(-1)).toBe("live");
+
+    server.dropAll();
+    await advance(0);
+    expect(log.statuses.at(-1)).toBe("reconnecting");
+    await advance(2000);
+
+    expect(fetchHistory).toHaveBeenLastCalledWith(50);
+    expect(log.repairs).toHaveLength(1);
+    expect(log.statuses.at(-1)).toBe("live");
+    expect(server.subscriptionsOf("market")).toEqual(["btcusdt@kline_5m"]);
+  });
+
+  test("network off for 60 s across a candle close: the chart recovers without gaps", async () => {
+    vi.setSystemTime(T0 + STEP - 30_000); // 30 s before a 5m candle closes
+    const m = market(T0 - 100 * STEP);
+    const { log, feed } = setup(async (limit) => m.restCandles(limit));
+    feed.start();
+    await advance(100);
+    server.push("market", m.event(m.forming()));
+
+    server.refusing = true;
+    server.dropAll();
+    await advance(60_000); // the candle closes and the next one opens while we are blind
+    expect(log.statuses.at(-1)).toBe("disconnected"); // red after repeated failures
+
+    server.refusing = false;
+    await advance(40_000);
+    expect(log.statuses.at(-1)).toBe("live");
+
+    expect(log.repairs).toHaveLength(1);
+    const series = log.repairs[0];
+    noGaps(series);
+    expect(series.at(-1)!.t).toBe(m.forming().t);
+    expect(series.find((c) => c.t === T0)!.closed).toBe(true);
+    // and live events keep extending the chart afterwards
+    server.push("market", m.event(m.forming()));
+    expect(log.updates.at(-1)!.t).toBe(m.forming().t);
+  });
+
+  test("a failing repair request is retried and the chart still ends up complete", async () => {
+    vi.setSystemTime(T0 + 60_000);
+    const m = market(T0 - 100 * STEP);
+    let failRepair = false;
+    const { log, feed } = setup(async (limit) => {
+      if (failRepair && limit === 50) throw new Error("503");
+      return m.restCandles(limit);
+    });
+    feed.start();
+    await advance(100);
+
+    failRepair = true;
+    server.dropAll();
+    await advance(3000);
+    expect(log.statuses.at(-1)).toBe("error");
+    failRepair = false;
+    await advance(5000);
+    expect(log.statuses.at(-1)).toBe("live");
+    expect(log.repairs).toHaveLength(1);
+  });
+
+  test("events during the repair request are kept", async () => {
+    vi.setSystemTime(T0 + 60_000);
+    const m = market(T0 - 100 * STEP);
+    let release!: () => void;
+    let slow = false;
+    const { log, feed } = setup(async (limit) => {
+      const candles = m.restCandles(limit);
+      if (slow && limit === 50) await new Promise<void>((r) => (release = r));
+      return candles;
+    });
+    feed.start();
+    await advance(100);
+
+    slow = true;
+    server.dropAll();
+    await advance(2000);
+    const newer = { ...m.forming(), c: 555 };
+    server.push("market", m.event(newer));
+    release();
+    await advance(0);
+    expect(log.repairs[0].at(-1)!.c).toBe(555);
   });
 });

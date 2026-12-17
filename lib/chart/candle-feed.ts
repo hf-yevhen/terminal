@@ -1,105 +1,161 @@
-import { parseKlineEvent } from "@/lib/exchange/binance/kline-stream";
+import { DEFAULTS } from "@/config/defaults";
+import { classifyKlineMessage, klineStreamName } from "@/lib/exchange/binance/kline-stream";
+import { consoleLogger, type Logger } from "@/lib/log";
 import type { Candle, TF } from "@/lib/types";
-import { mergeHistoryWithBuffer, upsertCandle } from "./merge-candles";
+import { backoffDelayMs, type WsManager } from "@/lib/ws/ws-manager";
+import { mergeHistoryWithBuffer, mergeRepair, upsertCandle } from "./merge-candles";
 
-export type FeedStatus = "connecting" | "live" | "disconnected" | "error";
+/**
+ * What the header indicator shows: `live` green; `connecting` / `reconnecting` yellow; `disconnected`
+ * (the socket keeps failing) and `error` (history cannot be loaded) red.
+ */
+export type FeedStatus = "connecting" | "live" | "reconnecting" | "disconnected" | "error";
 
-/** The slice of the browser WebSocket the feed relies on (so tests can pass a fake). */
-export interface SocketLike {
-  onmessage: ((ev: MessageEvent) => void) | null;
-  onclose: ((ev: CloseEvent) => void) | null;
-  onerror: ((ev: Event) => void) | null;
-  close(): void;
-}
+/** The part of `WsManager` a feed uses, so a test or another transport can stand in. */
+export type StreamClient = Pick<WsManager, "subscribe" | "onStatus" | "onReconnected" | "getStatus">;
 
 export interface CandleFeedOptions {
   symbol: string;
   tf: TF;
-  streamUrl: string;
-  createSocket: (url: string) => SocketLike;
-  fetchHistory: () => Promise<Candle[]>;
+  stream: StreamClient;
+  /** Loads the last `limit` candles from REST. */
+  fetchHistory: (limit: number) => Promise<Candle[]>;
   /** Called once with the merged series, then never again for this feed. */
   onSnapshot: (candles: Candle[]) => void;
+  /** Called with the whole series after a reconnect filled the gap (PRD §5 step 6). */
+  onRepair: (candles: Candle[]) => void;
   /** Called for each live event after the snapshot. */
   onUpdate: (candle: Candle) => void;
   onStatus: (status: FeedStatus) => void;
+  /** Called with the arrival time of every kline event of this stream (feeds the «данные устарели» check). */
+  onData?: (at: number) => void;
+  log?: Logger;
 }
 
 /**
- * Candle loading flow of PRD §5 «Загрузка и обновление», steps 1–4: subscribe first and buffer
- * events, then load history, merge by openTime and go live. Reconnecting and gap repair
- * (step 6) belong to ticket 04.
+ * Candle loading flow of PRD §5 «Загрузка и обновление»: subscribe first and buffer events, then
+ * load history, merge by openTime and go live. After a reconnect the last `ws.resyncCandles`
+ * candles are reloaded and merged in (step 6). Failed history requests are retried with backoff.
  */
 export class CandleFeed {
-  private socket: SocketLike | null = null;
-  private buffer: Candle[] = [];
+  private buffer = new Map<number, Candle>();
   private series: Candle[] | null = null;
+  private repairing = false;
+  private repairAfterSnapshot = false;
+  private historyFailed = false;
   private stopped = false;
-  private failed = false;
+  private status: FeedStatus | null = null;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly cleanups: (() => void)[] = [];
+  private readonly streamName: string;
+  private readonly log: Logger;
 
-  constructor(private readonly opts: CandleFeedOptions) {}
+  constructor(private readonly opts: CandleFeedOptions) {
+    this.streamName = klineStreamName(opts.symbol, opts.tf);
+    this.log = opts.log ?? consoleLogger;
+  }
 
   start(): void {
-    const { opts } = this;
-    opts.onStatus("connecting");
-    const socket = opts.createSocket(opts.streamUrl);
-    this.socket = socket;
-    socket.onmessage = (ev) => this.handleMessage(ev.data);
-    socket.onclose = () => this.reportFailure("disconnected");
-    socket.onerror = () => this.reportFailure("error");
-
-    opts.fetchHistory().then(
-      (history) => {
-        if (this.stopped) return;
-        const merged = mergeHistoryWithBuffer(history, this.buffer);
-        this.buffer = [];
-        this.series = merged;
-        opts.onSnapshot(merged);
-        // The socket may have died while history was loading: keep that status, never claim «live»
-        if (!this.failed) opts.onStatus("live");
-      },
-      () => {
-        this.reportFailure("error");
-        this.closeSocket(); // nothing to merge the buffer into, so stop buffering
-      },
+    const { stream } = this.opts;
+    this.cleanups.push(
+      stream.subscribe("market", [this.streamName], (message) => this.handleMessage(message)),
+      stream.onStatus((route) => route === "market" && this.emitStatus()),
+      stream.onReconnected((route) => route === "market" && this.startRepair()),
     );
+    this.emitStatus();
+    void this.loadSnapshot();
   }
 
   stop(): void {
     this.stopped = true;
-    this.closeSocket();
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    for (const cleanup of this.cleanups.splice(0)) cleanup();
   }
 
-  private closeSocket(): void {
-    const socket = this.socket;
-    this.socket = null;
-    if (socket) {
-      socket.onmessage = socket.onclose = socket.onerror = null;
-      socket.close();
+  private emitStatus(): void {
+    if (this.stopped) return;
+    let status: FeedStatus;
+    switch (this.opts.stream.getStatus("market")) {
+      case "reconnecting": status = "reconnecting"; break;
+      case "down": status = "disconnected"; break;
+      case "open":
+        status = this.historyFailed ? "error" : this.series === null ? "connecting" : this.repairing ? "reconnecting" : "live";
+        break;
+      default: status = this.historyFailed ? "error" : "connecting";
     }
-  }
-
-  /** The first failure wins: an `error` event is followed by `close`, which must not overwrite it. */
-  private reportFailure(status: FeedStatus): void {
-    if (this.stopped || this.failed) return;
-    this.failed = true;
+    if (status === this.status) return;
+    this.status = status;
     this.opts.onStatus(status);
   }
 
-  private handleMessage(data: unknown): void {
-    if (this.stopped) return;
-    let json: unknown;
-    try {
-      json = typeof data === "string" ? JSON.parse(data) : data;
-    } catch {
-      return;
+  /** Loads `limit` candles, retrying with backoff until it works or the feed stops. */
+  private async fetchWithRetry(limit: number): Promise<Candle[] | null> {
+    for (let attempt = 0; !this.stopped; attempt++) {
+      try {
+        const candles = await this.opts.fetchHistory(limit);
+        this.historyFailed = false;
+        return candles;
+      } catch (error) {
+        if (this.stopped) return null;
+        this.log.warn("candles: history request failed, retrying", { symbol: this.opts.symbol, error: String(error) });
+        this.historyFailed = true;
+        this.emitStatus();
+        await new Promise<void>((resolve) => {
+          this.retryTimer = setTimeout(resolve, backoffDelayMs(attempt));
+        });
+      }
     }
-    const update = parseKlineEvent(json);
-    if (!update || update.symbol !== this.opts.symbol || update.tf !== this.opts.tf) return;
+    return null;
+  }
+
+  private async loadSnapshot(): Promise<void> {
+    const history = await this.fetchWithRetry(DEFAULTS.chart.historyBars);
+    if (!history || this.stopped) return;
+    const merged = mergeHistoryWithBuffer(history, [...this.buffer.values()]);
+    this.buffer.clear();
+    this.series = merged;
+    this.opts.onSnapshot(merged);
+    // The socket dropped and came back while the first history request was in flight
+    if (this.repairAfterSnapshot) this.startRepair();
+    this.emitStatus();
+  }
+
+  /** The socket came back: reload the last candles to close the hole the outage left. */
+  private startRepair(): void {
     if (this.series === null) {
-      this.buffer.push(update.candle);
+      this.repairAfterSnapshot = true;
       return;
     }
+    if (this.repairing) return;
+    this.repairAfterSnapshot = false;
+    this.repairing = true;
+    this.buffer.clear();
+    this.emitStatus();
+    void this.fetchWithRetry(DEFAULTS.ws.resyncCandles).then((recent) => {
+      if (!recent || this.stopped || this.series === null) return;
+      this.series = mergeRepair(this.series, recent, [...this.buffer.values()]);
+      this.buffer.clear();
+      this.repairing = false;
+      this.opts.onRepair(this.series);
+      this.emitStatus();
+    });
+  }
+
+  private handleMessage(message: unknown): void {
+    if (this.stopped) return;
+    const parsed = classifyKlineMessage(message);
+    if (parsed.kind === "invalid") {
+      this.log.warn("candles: invalid kline event skipped", { symbol: this.opts.symbol });
+      return;
+    }
+    if (parsed.kind === "other") return;
+    const { update } = parsed;
+    if (update.symbol !== this.opts.symbol || update.tf !== this.opts.tf) return;
+    this.opts.onData?.(Date.now());
+    if (this.series === null || this.repairing) this.buffer.set(update.candle.t, update.candle);
+    if (this.series === null) return;
+    // The chart can only update its newest bar; an older candle can only be a stale replay
+    if (update.candle.t < (this.series.at(-1)?.t ?? 0)) return;
     this.series = upsertCandle(this.series, update.candle);
     this.opts.onUpdate(update.candle);
   }

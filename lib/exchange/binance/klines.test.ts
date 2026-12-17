@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import rest from "@/fixtures/binance/klines-BTCUSDT-5m.json";
 import stream from "@/fixtures/binance/kline-stream-BTCUSDT-5m.json";
 import { mergeHistoryWithBuffer, upsertCandle } from "@/lib/chart/merge-candles";
-import { parseKlineEvent, klineStreamUrl } from "./kline-stream";
+import { classifyKlineMessage, klineStreamName, parseKlineEvent } from "./kline-stream";
 import { parseKlineRows } from "./klines";
 
 const FIVE_MIN = 300_000;
@@ -54,10 +54,19 @@ describe("kline stream fixture", () => {
     expect(parseKlineEvent(null)).toBeNull();
   });
 
-  test("builds a /market route URL", () => {
-    expect(klineStreamUrl("wss://fstream.binance.com/", "BTCUSDT", "5m")).toBe(
-      "wss://fstream.binance.com/market/ws/btcusdt@kline_5m",
-    );
+  test("names the stream to subscribe to", () => {
+    expect(klineStreamName("BTCUSDT", "5m")).toBe("btcusdt@kline_5m");
+  });
+
+  test("classifies messages: kline, other (acks, pongs) and invalid kline events", () => {
+    expect(classifyKlineMessage(stream.events[0]).kind).toBe("kline");
+    expect(classifyKlineMessage({ result: null, id: 1 }).kind).toBe("other");
+    expect(classifyKlineMessage("pong").kind).toBe("other");
+    expect(classifyKlineMessage(null).kind).toBe("other");
+    // a kline event whose payload does not validate must be reported, not silently dropped
+    expect(classifyKlineMessage({ ...stream.events[0], k: { ...stream.events[0].k, c: "abc" } }).kind).toBe("invalid");
+    expect(classifyKlineMessage({ e: "kline", E: 1 }).kind).toBe("invalid");
+    expect(classifyKlineMessage({ stream: "x", data: { e: "kline" } }).kind).toBe("invalid");
   });
 });
 
