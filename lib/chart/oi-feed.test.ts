@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import limit from "@/fixtures/binance/oi-limit-BTCUSDT.json";
 import type { OIPoint } from "@/lib/types";
 import { OiFeed, type OiFeedOptions } from "./oi-feed";
 
@@ -153,6 +154,19 @@ test("an empty older page means no more data: «нет данных», and no fu
 test("older than 30 days is never requested: the pane is simply empty there", async () => {
   const old = Date.now() - 30 * DAY + T / 2; // nothing can precede it inside the window
   const history = vi.fn(async (endTime?: number) => (endTime === undefined ? [pt(old, 1000)] : []));
+  const { feed } = makeFeed({ fetchHistory: history });
+  feed.start();
+  await flush();
+  await feed.loadOlder();
+  expect(history).toHaveBeenCalledTimes(1);
+  expect(feed.snapshot().exhausted).toBe(true);
+});
+
+test("the oldest point Binance really kept ends the paging without one more request (recorded 30-day edge)", async () => {
+  // fixtures/binance/oi-limit-BTCUSDT.json: asked at `recordedAt`, Binance's oldest 5m row was this one
+  vi.setSystemTime(limit.recordedAt);
+  const oldest = limit.cases.pageReachingBeyond30d.firstRow!.timestamp - T; // aligned to its candle
+  const history = vi.fn(async (endTime?: number) => (endTime === undefined ? [pt(oldest, 1000)] : []));
   const { feed } = makeFeed({ fetchHistory: history });
   feed.start();
   await flush();

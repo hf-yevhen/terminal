@@ -62,9 +62,14 @@ export async function fetchBinance(
     return { ok: false, error: rateLimited(upstream.status, limiter.state().retryAfterSec) };
   }
   if (!upstream.ok) {
+    // Binance's own error code (`{ code: -1130, msg }`) rides along so a handler can tell an expected refusal from a fault
+    const code = await upstream.json().then((b: { code?: unknown }) => (typeof b?.code === "number" ? b.code : undefined), () => undefined);
     return {
       ok: false,
-      error: Response.json({ error: "Binance rejected the request", status: upstream.status }, { status: 502 }),
+      error: Response.json(
+        { error: "Binance rejected the request", status: upstream.status, ...(code !== undefined && { code }) },
+        { status: 502 },
+      ),
     };
   }
   return { ok: true, response: upstream, fetchedAt: Date.now() };

@@ -4,6 +4,8 @@ import { oiHistQuery, oiPeriod, parseOiHistRows } from "@/lib/exchange/binance/o
 import { fetchBinance } from "@/lib/exchange/binance/rest";
 
 const DAY_MS = 86_400_000;
+/** Binance's code for "parameter 'endTime' is invalid", which is what an endTime beyond the 30 days gets. */
+const BINANCE_INVALID_PARAMETER = -1130;
 
 // Proxy of GET /futures/data/openInterestHist (PRD §2, §8). `tf` is the chart timeframe; points come back
 // aligned to the candle they belong to (`t` = candle open), so the browser never repeats the alignment rule.
@@ -23,7 +25,15 @@ export async function GET(request: Request) {
     symbol, period: oiPeriod(tf), limit: String(limit),
     ...(endTime !== undefined && { endTime: String(endTime) }),
   });
-  if (!result.ok) return result.error;
+  if (!result.ok) {
+    // Binance's cut-off is "now − 30 days" on its own clock, so an endTime that passed ours a moment ago can be
+    // refused with 400 / -1130 (recorded: fixtures/binance/oi-limit-BTCUSDT.json); that too is just an empty page
+    const body = await result.error.clone().json().catch(() => null);
+    if (endTime !== undefined && body?.status === 400 && body?.code === BINANCE_INVALID_PARAMETER) {
+      return Response.json({ points: [] });
+    }
+    return result.error;
+  }
 
   try {
     return Response.json({ points: parseOiHistRows(await result.response.json(), tfMs(tf)) });
