@@ -52,8 +52,8 @@ const line = z.discriminatedUnion("type", [restEntry, wsEntry]);
 /** Collects REST responses and WS messages as they happen; `now` is injected for tests. */
 export class Recorder {
   private readonly startedAt: number;
-  private readonly rest_: RestEntry[] = [];
-  private readonly ws_: WsEntry[] = [];
+  private readonly restEntries: RestEntry[] = [];
+  private readonly wsEntries: WsEntry[] = [];
 
   constructor(private readonly now: () => number = Date.now) {
     this.startedAt = now();
@@ -61,17 +61,17 @@ export class Recorder {
 
   rest(path: string, params: Record<string, string>, status: number, body: unknown): void {
     const at = this.now();
-    this.rest_.push({ type: "rest", t: at - this.startedAt, at, path, params, status, body });
+    this.restEntries.push({ type: "rest", t: at - this.startedAt, at, path, params, status, body });
   }
 
   ws(stream: string, data: unknown): void {
-    this.ws_.push({ type: "ws", t: this.now() - this.startedAt, stream, data });
+    this.wsEntries.push({ type: "ws", t: this.now() - this.startedAt, stream, data });
   }
 
   finish(): Recording {
     return {
       startedAt: this.startedAt, durationMs: this.now() - this.startedAt,
-      rest: this.rest_, ws: this.ws_,
+      rest: this.restEntries, ws: this.wsEntries,
     };
   }
 }

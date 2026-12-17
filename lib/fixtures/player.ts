@@ -1,10 +1,17 @@
-export const MIN_SPEED = 1;
-export const MAX_SPEED = 20;
+import { DEFAULTS } from "@/config/defaults";
+
+const { minSpeed, maxSpeed, defaultSpeed } = DEFAULTS.fixtures;
 
 /** Replay speed is a ×1…×20 multiplier (T05); anything else is pulled into that range. */
 export function clampSpeed(speed: number): number {
-  if (!Number.isFinite(speed)) return MIN_SPEED;
-  return Math.min(MAX_SPEED, Math.max(MIN_SPEED, speed));
+  if (!Number.isFinite(speed)) return minSpeed;
+  return Math.min(maxSpeed, Math.max(minSpeed, speed));
+}
+
+/** The first set (non-empty) candidate, clamped; the default speed when none is set. */
+export function resolveSpeed(...candidates: (string | null | undefined)[]): number {
+  const chosen = candidates.find((c) => c !== null && c !== undefined && c !== "");
+  return chosen === undefined ? defaultSpeed : clampSpeed(Number(chosen));
 }
 
 export interface PlayerOptions<T> {

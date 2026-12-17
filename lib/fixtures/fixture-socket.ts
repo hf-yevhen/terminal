@@ -1,5 +1,5 @@
 import type { SocketLike } from "@/lib/chart/candle-feed";
-import { clampSpeed } from "./player";
+import { resolveSpeed } from "./player";
 
 /** Stream name of a Binance WebSocket URL: `.../ws/<stream>` or `.../stream?streams=<stream>`. */
 function streamOf(url: string): string {
@@ -16,7 +16,7 @@ export function fixtureStreamUrl(wsUrl: string, speed: number): string {
 /** Replay speed for this page: `?fixtures_speed=N` in the page URL, else `NEXT_PUBLIC_FIXTURES_SPEED`, else ×1. */
 export function pageReplaySpeed(): number {
   const fromUrl = new URLSearchParams(window.location.search).get("fixtures_speed");
-  return clampSpeed(Number(fromUrl ?? process.env.NEXT_PUBLIC_FIXTURES_SPEED ?? 1));
+  return resolveSpeed(fromUrl, process.env.NEXT_PUBLIC_FIXTURES_SPEED);
 }
 
 /**

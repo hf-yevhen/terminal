@@ -1,4 +1,4 @@
-import { clampSpeed } from "@/lib/fixtures/player";
+import { resolveSpeed } from "@/lib/fixtures/player";
 import { fixturesEnabled, loadRecording } from "@/lib/fixtures/server";
 import { replayStream } from "@/lib/fixtures/stream";
 
@@ -9,7 +9,7 @@ export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
   const stream = params.get("stream");
   if (!stream) return Response.json({ error: "stream is required" }, { status: 400 });
-  const speed = clampSpeed(Number(params.get("speed") ?? process.env.FIXTURES_SPEED ?? 1));
+  const speed = resolveSpeed(params.get("speed"), process.env.FIXTURES_SPEED);
 
   let recording;
   try {

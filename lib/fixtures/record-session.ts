@@ -1,3 +1,4 @@
+import { DEFAULTS } from "@/config/defaults";
 import { Recorder, type Recording } from "./recording";
 
 /** What to record: REST requests once at the start, WS streams for the whole session. */
@@ -21,8 +22,6 @@ export interface RecordSessionOptions {
   openSocket: (url: string, handlers: SocketHandlers) => { close: () => void };
   log?: (line: string) => void;
 }
-
-const REOPEN_DELAY_MS = 1000;
 
 /**
  * Records the target's WebSocket streams for `minutes` and its REST responses at the start.
@@ -51,30 +50,34 @@ export async function recordSession(opts: RecordSessionOptions): Promise<Recordi
         sockets.delete(socket);
         if (finished) return;
         log(`${name}: socket closed, reopening`);
-        setTimeout(() => !finished && open(route, name), REOPEN_DELAY_MS);
+        setTimeout(() => !finished && open(route, name), DEFAULTS.fixtures.socketReopenMs);
       },
     });
     sockets.add(socket);
   };
   for (const s of target.streams) open(s.route, s.name);
 
-  for (const r of target.rest) {
-    const query = new URLSearchParams(r.params).toString();
-    const url = `${opts.restBase.replace(/\/$/, "")}${r.path}${query ? `?${query}` : ""}`;
-    const { status, body } = await opts.fetchJson(url);
-    recorder.rest(r.path, r.params, status, body);
-    log(`REST ${r.path} ${query} -> ${status}`);
+  try {
+    for (const r of target.rest) {
+      const query = new URLSearchParams(r.params).toString();
+      const url = `${opts.restBase.replace(/\/$/, "")}${r.path}${query ? `?${query}` : ""}`;
+      const { status, body } = await opts.fetchJson(url);
+      // A recording without its REST history cannot be replayed: fail instead of saving it
+      if (status !== 200) throw new Error(`REST ${r.path} ${query} answered ${status}`);
+      recorder.rest(r.path, r.params, status, body);
+      log(`REST ${r.path} ${query} -> ${status}`);
+    }
+
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, opts.minutes * 60_000);
+      opts.signal?.addEventListener("abort", () => {
+        clearTimeout(timer);
+        resolve();
+      }, { once: true });
+    });
+  } finally {
+    finished = true;
+    for (const socket of sockets) socket.close();
   }
-
-  await new Promise<void>((resolve) => {
-    const timer = setTimeout(resolve, opts.minutes * 60_000);
-    opts.signal?.addEventListener("abort", () => {
-      clearTimeout(timer);
-      resolve();
-    }, { once: true });
-  });
-
-  finished = true;
-  for (const socket of sockets) socket.close();
   return recorder.finish();
 }

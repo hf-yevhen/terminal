@@ -247,4 +247,15 @@ export const DEFAULTS = {
     // Band offsets in σ: ±1σ, ±2σ, ±2.5σ
     bands: [1, 2, 2.5],
   },
+
+  // Fixture recording and replay (PRD §0 step 3, T05)
+  fixtures: {
+    recordMinutes: 30,
+    // Replay speed range ×1…×20, and the speed when none is chosen
+    minSpeed: 1,
+    maxSpeed: 20,
+    defaultSpeed: 1,
+    // Pause before the recorder reopens a dropped socket
+    socketReopenMs: 1000,
+  },
 } as const;

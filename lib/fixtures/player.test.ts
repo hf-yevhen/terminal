@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clampSpeed, Player } from "./player";
+import { clampSpeed, Player, resolveSpeed } from "./player";
 
 const entries = [
   { t: 0, id: "a" }, { t: 1000, id: "b" }, { t: 1000, id: "c" }, { t: 5000, id: "d" },
@@ -76,4 +76,17 @@ describe("clampSpeed", () => {
   it.each([
     [1, 1], [7, 7], [20, 20], [0, 1], [-3, 1], [100, 20], [Number.NaN, 1], [2.5, 2.5],
   ])("%s -> %s", (input, expected) => expect(clampSpeed(input)).toBe(expected));
+});
+
+describe("resolveSpeed", () => {
+  it("takes the first candidate that is set, skipping empty ones, and clamps it", () => {
+    expect(resolveSpeed(null, "", "5", "9")).toBe(5);
+    expect(resolveSpeed("50")).toBe(20);
+    expect(resolveSpeed("fast")).toBe(1);
+  });
+
+  it("falls back to x1 when nothing is set", () => {
+    expect(resolveSpeed()).toBe(1);
+    expect(resolveSpeed(undefined, "")).toBe(1);
+  });
 });

@@ -11,7 +11,7 @@ afterEach(() => vi.useRealTimers());
 
 function setup() {
   const sockets: { url: string; handlers: SocketHandlers; closed: boolean }[] = [];
-  const fetchJson = vi.fn(async () => ({ status: 200, body: [[1]] }));
+  const fetchJson = vi.fn(async (url: string): Promise<{ status: number; body: unknown }> => (void url, { status: 200, body: [[1]] }));
   const run = (minutes: number, signal?: AbortSignal) =>
     recordSession({
       target, wsBase: "wss://example", restBase: "https://rest", minutes, signal,
@@ -80,5 +80,19 @@ describe("recordSession", () => {
     const recording = await done;
     expect(recording.durationMs).toBe(5000);
     expect(recording.rest).toHaveLength(1);
+  });
+
+  it("fails and closes its sockets when REST does not answer 200", async () => {
+    const { sockets, fetchJson, run } = setup();
+    fetchJson.mockResolvedValueOnce({ status: 429, body: { msg: "slow down" } });
+    await expect(run(30)).rejects.toThrow(/429/);
+    expect(sockets[0].closed).toBe(true);
+  });
+
+  it("closes its sockets when the request itself throws", async () => {
+    const { sockets, fetchJson, run } = setup();
+    fetchJson.mockRejectedValueOnce(new Error("network down"));
+    await expect(run(30)).rejects.toThrow(/network down/);
+    expect(sockets[0].closed).toBe(true);
   });
 });
