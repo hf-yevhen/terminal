@@ -1,4 +1,7 @@
+import { HeaderMarket } from "@/components/terminal/header-market";
+import { TfSwitcher } from "@/components/terminal/tf-switcher";
 import type { FeedStatus } from "@/lib/chart/candle-feed";
+import type { LiveTicker } from "@/lib/chart/live-ticker";
 import type { TF } from "@/lib/types";
 
 // Green: live. Yellow: connecting or reconnecting. Red: the connection keeps failing or data cannot be loaded.
@@ -13,13 +16,18 @@ const STATUS: Record<FeedStatus, { label: string; dot: string }> = {
 export interface TopBarProps {
   symbol: string;
   tf: TF;
+  onTfChange: (tf: TF) => void;
+  ticker: LiveTicker;
+  /** Close of the newest kline, shown until the first trade arrives. */
   lastPrice: number | null;
   status: FeedStatus;
+  /** Exchange clock minus ours in ms, for the funding timer. */
+  clockOffsetMs?: number;
   /** Clock offset against the exchange in ms when it is above 1 s (PRD §15), otherwise null. */
   clockWarningMs?: number | null;
 }
 
-export function TopBar({ symbol, tf, lastPrice, status, clockWarningMs = null }: TopBarProps) {
+export function TopBar({ symbol, tf, onTfChange, ticker, lastPrice, status, clockOffsetMs = 0, clockWarningMs = null }: TopBarProps) {
   const { label, dot } = STATUS[status];
   return (
     <header
@@ -28,10 +36,8 @@ export function TopBar({ symbol, tf, lastPrice, status, clockWarningMs = null }:
     >
       <h1 className="text-sm font-semibold tracking-tight">Scalp Terminal</h1>
       <span className="text-sm font-medium" data-testid="symbol">{symbol}</span>
-      <span className="text-sm text-muted-foreground">{tf}</span>
-      <span className="font-mono text-sm tabular-nums" data-testid="last-price">
-        {lastPrice === null ? "—" : lastPrice}
-      </span>
+      <TfSwitcher tf={tf} onChange={onTfChange} />
+      <HeaderMarket ticker={ticker} fallbackPrice={lastPrice} clockOffsetMs={clockOffsetMs} />
       {clockWarningMs !== null && (
         <span className="ml-auto text-xs text-yellow-500" data-testid="clock-warning">
           Часы расходятся с биржей на {(Math.abs(clockWarningMs) / 1000).toFixed(1)} с

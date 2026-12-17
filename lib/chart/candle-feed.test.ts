@@ -20,17 +20,18 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 
-function setup(fetchHistory: (limit: number) => Promise<Candle[]>) {
+function setup(fetchHistory: (limit: number, endTime?: number) => Promise<Candle[]>) {
   const manager = new WsManager({
     baseUrl: "wss://fake.test", createSocket: server.createSocket, log: quietLog, random: () => 0.5,
   });
   const log = {
-    snapshots: [] as Candle[][], repairs: [] as Candle[][], updates: [] as Candle[],
+    snapshots: [] as Candle[][], repairs: [] as Candle[][], olders: [] as { series: Candle[]; added: number }[], updates: [] as Candle[],
     statuses: [] as FeedStatus[], data: [] as number[],
   };
   const feed = new CandleFeed({
     symbol: "BTCUSDT", tf: "5m", stream: manager, fetchHistory, log: quietLog,
     onSnapshot: (c) => log.snapshots.push(c), onRepair: (c) => log.repairs.push(c),
+    onOlder: (series, added) => log.olders.push({ series, added }),
     onUpdate: (c) => log.updates.push(c), onStatus: (s) => log.statuses.push(s),
     onData: (at) => log.data.push(at),
   });
@@ -273,5 +274,115 @@ describe("resilience (PRD §5 step 6, §15)", () => {
     release();
     await advance(0);
     expect(log.repairs[0].at(-1)!.c).toBe(555);
+  });
+});
+
+describe("older history (PRD §5 step 5)", () => {
+  const candleAt = (t: number): Candle => ({ ...history[0], t });
+  // `count` candles ending right before `endTime`, oldest first
+  const pageBefore = (endTime: number, count: number) =>
+    Array.from({ length: count }, (_, i) => candleAt(endTime + 1 - (count - i) * STEP));
+
+  test("loads 500 candles ending right before the first one and prepends them", async () => {
+    const calls: [number, number | undefined][] = [];
+    const { log, feed } = setup((limit, endTime) => {
+      calls.push([limit, endTime]);
+      return Promise.resolve(endTime === undefined ? history : pageBefore(endTime, limit));
+    });
+    feed.start();
+    await advance(100);
+    await feed.loadOlder();
+
+    expect(calls[1]).toEqual([500, history[0].t - 1]);
+    expect(log.olders).toHaveLength(1);
+    expect(log.olders[0].added).toBe(500);
+    const series = log.olders[0].series;
+    expect(series).toHaveLength(530);
+    expect(series.map((c) => c.t)).toEqual([...series.map((c) => c.t)].sort((a, b) => a - b));
+    expect(series[500].t).toBe(history[0].t);
+    expect(feed.candles()).toBe(series);
+  });
+
+  test("a page that overlaps the loaded series adds no duplicates", async () => {
+    const { log, feed } = setup((limit, endTime) =>
+      Promise.resolve(endTime === undefined ? history : [...pageBefore(endTime, limit - 1), history[0], history[1]]),
+    );
+    feed.start();
+    await advance(100);
+    await feed.loadOlder();
+    const times = log.olders[0].series.map((c) => c.t);
+    expect(new Set(times).size).toBe(times.length);
+    expect(log.olders[0].added).toBe(499);
+  });
+
+  test("scroll events while a page is loading do not start another request", async () => {
+    let resolvePage!: (c: Candle[]) => void;
+    const fetchHistory = vi.fn((limit: number, endTime?: number) =>
+      endTime === undefined ? Promise.resolve(history) : new Promise<Candle[]>((r) => (resolvePage = r)),
+    );
+    const { feed } = setup(fetchHistory);
+    feed.start();
+    await advance(100);
+    const first = feed.loadOlder();
+    void feed.loadOlder();
+    void feed.loadOlder();
+    expect(fetchHistory).toHaveBeenCalledTimes(2);
+    resolvePage([]);
+    await first;
+  });
+
+  test("a short page means the start of trading: no more requests", async () => {
+    const fetchHistory = vi.fn((limit: number, endTime?: number) =>
+      Promise.resolve(endTime === undefined ? history : pageBefore(endTime, 40)),
+    );
+    const { log, feed } = setup(fetchHistory);
+    feed.start();
+    await advance(100);
+    await feed.loadOlder();
+    await feed.loadOlder();
+    expect(fetchHistory).toHaveBeenCalledTimes(2);
+    expect(log.olders[0].added).toBe(40);
+  });
+
+  test("does nothing before the first snapshot", async () => {
+    const fetchHistory = vi.fn(() => new Promise<Candle[]>(() => {}));
+    const { feed } = setup(fetchHistory);
+    feed.start();
+    await feed.loadOlder();
+    expect(fetchHistory).toHaveBeenCalledTimes(1);
+  });
+
+  test("a failed page is reported, not thrown, and tried again after a pause", async () => {
+    let failing = true;
+    const fetchHistory = vi.fn((limit: number, endTime?: number) => {
+      if (endTime === undefined) return Promise.resolve(history);
+      return failing ? Promise.reject(new Error("503")) : Promise.resolve(pageBefore(endTime, limit));
+    });
+    const { log, feed } = setup(fetchHistory);
+    feed.start();
+    await advance(100);
+    await feed.loadOlder();
+    expect(quietLog.warn).toHaveBeenCalled();
+    expect(log.olders).toHaveLength(0);
+
+    await feed.loadOlder(); // still cooling down
+    expect(fetchHistory).toHaveBeenCalledTimes(2);
+
+    failing = false;
+    await advance(2_000);
+    await feed.loadOlder();
+    expect(log.olders).toHaveLength(1);
+  });
+
+  test("live updates keep working on the extended series", async () => {
+    const { log, feed } = setup((limit, endTime) =>
+      Promise.resolve(endTime === undefined ? history : pageBefore(endTime, limit)),
+    );
+    feed.start();
+    await advance(100);
+    await feed.loadOlder();
+    server.push("market", stream.events[4]);
+    expect(log.updates).toHaveLength(1);
+    expect(feed.candles()?.at(-1)?.t).toBe(stream.events[4].k.t);
   });
 });

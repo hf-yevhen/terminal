@@ -36,6 +36,11 @@ export const DEFAULTS = {
     // Default zoom (PRD §5): the last ~150 candles plus ≈12 bars of right offset for the book strip and Fibo labels
     visibleBars: 150,
     rightOffsetBars: 12,
+    // PRD §5: candles of the other timeframes of a symbol are cached for 60 s
+    tfCacheSec: 60,
+    // PRD §5 step 5: scrolling left past this many bars from the oldest loaded candle loads more history
+    olderTriggerBars: 50,
+    olderPageBars: 500,
   },
 
   // Binance REST adapter (PRD §2)
@@ -43,6 +48,8 @@ export const DEFAULTS = {
     exchangeInfoCacheMin: 60,
     // `ticker/24hr` for all symbols: the asset list's start-up numbers (PRD §9)
     tickers24hCacheSec: 30,
+    // `fundingInfo` changes rarely (PRD §2: cached 1 h)
+    fundingInfoCacheMin: 60,
     // Back-off after HTTP 429/418 when Binance sends no Retry-After
     defaultBackoffSec: 60,
     // Binance IP limits (PRD §2): `exchangeInfo.rateLimits` overrides these at runtime
