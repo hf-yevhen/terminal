@@ -22,7 +22,11 @@ function freePort(): Promise<number> {
 
 async function startServer(port: number, dbPath: string, distDir: string, tsconfig: string): Promise<ChildProcess> {
   const child = spawn("bun", ["run", "dev", "--port", String(port)], {
-    env: { ...process.env, DB_PATH: dbPath, NEXT_DIST_DIR: distDir, NEXT_TSCONFIG: tsconfig },
+    // FIXTURES=1 like Playwright's own server: this one must not reach Binance either
+    env: {
+      ...process.env, DB_PATH: dbPath, NEXT_DIST_DIR: distDir, NEXT_TSCONFIG: tsconfig,
+      FIXTURES: "1", FIXTURES_SPEED: "20", BINANCE_REST: "http://127.0.0.1:9", BINANCE_WS: "ws://127.0.0.1:9",
+    },
     stdio: "ignore",
     detached: true, // its own process group, so the whole tree can be stopped
   });

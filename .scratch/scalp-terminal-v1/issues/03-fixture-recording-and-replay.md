@@ -6,9 +6,13 @@ PRD: §0 (agent workflow step 3), §16 tip on fixtures, App. C. Original task: T
 
 **Blocked by:** 02 Tracer: live 5m chart of one symbol
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Recorder captures REST responses and WS messages with timestamps
-- [ ] Player replays at selectable speed ×1…×20
-- [ ] `FIXTURES=1 bun run dev` shows the live chart with network disabled
-- [ ] Playwright runs against fixtures, not the network
+- [x] Recorder captures REST responses and WS messages with timestamps
+- [x] Player replays at selectable speed ×1…×20
+- [x] `FIXTURES=1 bun run dev` shows the live chart with network disabled
+- [x] Playwright runs against fixtures, not the network
+
+## Comments
+
+- 2026-12-17 · Done on branch `t03-fixture-recording-replay`. `bun run fixtures:record [--minutes 30] [--out file]` records REST responses and raw WS messages of `scripts/fixtures-targets.ts` (exchangeInfo, BTCUSDT 5m klines, `btcusdt@kline_5m`) into `fixtures/recording.jsonl`; later tickets extend the targets and re-record. `FIXTURES=1 bun run dev` serves REST from the recording (`fetchBinance`) and replays the stream to the browser over SSE at ×1…×20 (`FIXTURES_SPEED` or `?fixtures_speed=N`). Playwright runs on this path, with the exchange URLs pointed at a dead port. Decisions are in `DECISIONS.md`.

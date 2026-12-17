@@ -1,6 +1,11 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  // FIXTURES=1 (server) is mirrored for the browser bundle, which only sees NEXT_PUBLIC_* values
+  env: {
+    NEXT_PUBLIC_FIXTURES: process.env.FIXTURES === "1" ? "1" : "",
+    NEXT_PUBLIC_FIXTURES_SPEED: process.env.FIXTURES_SPEED ?? "",
+  },
   // The restart e2e test runs a second dev server next to Playwright's own; each needs its own build folder
   distDir: process.env.NEXT_DIST_DIR || ".next",
   typescript: { tsconfigPath: process.env.NEXT_TSCONFIG || "tsconfig.json" },

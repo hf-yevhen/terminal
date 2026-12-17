@@ -104,7 +104,8 @@ test("pane heights can be dragged by the separators", async ({ page }) => {
   await mockBackend(page);
   await page.goto("/");
   await loaded(page, "BTCUSDT|5m");
-  const heights = async () => (await chart(page).getAttribute("data-pane-heights"))!.split(",").map(Number);
+  // the attribute appears once the panes exist: read «not there yet» as no heights, so the poll can retry
+  const heights = async () => ((await chart(page).getAttribute("data-pane-heights")) ?? "").split(",").filter(Boolean).map(Number);
   await expect.poll(async () => (await heights()).length, { timeout: 5000 }).toBe(3);
   const before = await heights();
   expect(before.every((h) => h > 20)).toBe(true);

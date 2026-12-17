@@ -1,4 +1,8 @@
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { Recorder, serializeRecording } from "@/lib/fixtures/recording";
 import { RestLimiter } from "./rate-limiter";
 import { fetchBinance } from "./rest";
 
@@ -72,4 +76,37 @@ test("a request spends its weight; /futures/data/* spends none but counts agains
   void limiter.acquire(2400).then(() => (full = true));
   await Promise.resolve();
   expect(full).toBe(false);
+});
+
+// FIXTURES=1: every Binance REST call is answered from the recording, never from the network
+describe("fixtures mode", () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "rest-fixtures-"));
+    const file = join(dir, "recording.jsonl");
+    const recorder = new Recorder(() => 42_000);
+    recorder.rest("/fapi/v1/exchangeInfo", {}, 200, { symbols: [] });
+    writeFileSync(file, serializeRecording(recorder.finish()));
+    vi.stubEnv("FIXTURES", "1");
+    vi.stubEnv("FIXTURES_FILE", file);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("serves the recorded body and the time it was recorded at, without touching the network", async () => {
+    const result = await fetchBinance("/fapi/v1/exchangeInfo", {});
+    if (!result.ok) throw new Error("expected a recorded response");
+    expect(await result.response.json()).toEqual({ symbols: [] });
+    expect(result.fetchedAt).toBe(42_000);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  test("a request that was never recorded is a 502, not a live call", async () => {
+    const result = await fetchBinance("/fapi/v1/openInterest", { symbol: "BTCUSDT" });
+    if (result.ok) throw new Error("expected an error");
+    expect(result.error.status).toBe(502);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });

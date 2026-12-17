@@ -1,8 +1,10 @@
+import { fixtureRest, fixturesEnabled } from "@/lib/fixtures/server";
 import { BINANCE_REST } from "./endpoints";
 import { klinesWeight } from "./klines";
 import { RestBannedError, restLimiter, type RestLimiter } from "./rate-limiter";
 
-export type BinanceResult = { ok: true; response: Response } | { ok: false; error: Response };
+/** `fetchedAt` is the "now" of the answer: the receive time, or the recording's time in FIXTURES mode. */
+export type BinanceResult = { ok: true; response: Response; fetchedAt: number } | { ok: false; error: Response };
 
 export interface FetchBinanceOptions {
   /** Request weight on Binance's scale (default 1); `/futures/data/*` always weighs 0. */
@@ -29,6 +31,7 @@ export async function fetchBinance(
   params: Record<string, string>,
   { weight = 1, limiter = restLimiter }: FetchBinanceOptions = {},
 ): Promise<BinanceResult> {
+  if (fixturesEnabled()) return fetchFromFixtures(path, params);
   const stopped = limiter.state();
   if (stopped.status !== "ok") {
     return { ok: false, error: rateLimited(stopped.status === "banned" ? 418 : 429, stopped.retryAfterSec) };
@@ -64,7 +67,20 @@ export async function fetchBinance(
       error: Response.json({ error: "Binance rejected the request", status: upstream.status }, { status: 502 }),
     };
   }
-  return { ok: true, response: upstream };
+  return { ok: true, response: upstream, fetchedAt: Date.now() };
+}
+
+/** FIXTURES=1: the request is answered from the recording; the network is never touched. */
+function fetchFromFixtures(path: string, params: Record<string, string>): BinanceResult {
+  const hit = fixtureRest(path, params);
+  if (!hit) {
+    return {
+      ok: false,
+      error: Response.json({ error: "request not found in the fixture recording", path, params }, { status: 502 }),
+    };
+  }
+  if (hit.status !== 200) return { ok: false, error: Response.json(hit.body, { status: hit.status }) };
+  return { ok: true, response: Response.json(hit.body), fetchedAt: hit.at };
 }
 
 /** Weight headers for a klines response: what this request costs and what Binance last reported used. */

@@ -1,6 +1,7 @@
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
 import rest from "../fixtures/binance/klines-BTCUSDT-5m.json";
 import stream from "../fixtures/binance/kline-stream-BTCUSDT-5m.json";
+import { forceRealWebSocket } from "./support/real-websocket";
 import { parseKlineRows } from "../lib/exchange/binance/klines";
 import { mockSettings } from "./support/settings";
 
@@ -11,9 +12,12 @@ const health = (over: object = {}) => ({
   ...over,
 });
 
-// The page talks to our own /api and to the Binance /market stream. Both are replaced with
-// recorded fixtures so the layout test never depends on the network.
+// Connection-behaviour tests (drops, silence, bans) need to script the exchange: they replace our
+// own /api and the Binance /market socket with small recorded samples (fixtures/binance). The dev
+// server runs with FIXTURES=1, so the page is told to use a real WebSocket for these tests; the
+// full replay path is covered by fixtures.spec.ts.
 async function mockBackend(page: Page, onSocket: (ws: WebSocketRoute, n: number) => void) {
+  await forceRealWebSocket(page);
   const candles = parseKlineRows(rest.rows, rest.fetchedAt);
   await mockSettings(page);
   await page.route("**/api/klines*", (route) => route.fulfill({ json: { candles } }));

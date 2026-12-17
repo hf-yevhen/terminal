@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { ClockSync } from "@/lib/clock/clock-sync";
+import { createServerSocket } from "@/lib/fixtures/server-socket";
+import { fixturesEnabled } from "@/lib/fixtures/server";
 import { fetchBinance } from "@/lib/exchange/binance/rest";
 import { BINANCE_WS } from "@/lib/exchange/binance/ws-endpoint";
 import { ScreenerEngine } from "@/lib/screener/engine";
@@ -8,6 +10,17 @@ import type { WsHealth } from "./health";
 import { getSymbols, getTickers24h } from "./market-data";
 
 const timeResponse = z.object({ serverTime: z.number() });
+
+/**
+ * Exchange time for the clock sync. With FIXTURES=1 there is no exchange: its clock is ours, so
+ * the offset stays 0 instead of showing the age of the recording as a clock warning.
+ */
+export async function fetchExchangeTime(): Promise<number> {
+  if (fixturesEnabled()) return Date.now();
+  const result = await fetchBinance("/fapi/v1/time", {});
+  if (!result.ok) throw new Error(`/fapi/v1/time answered ${result.error.status}`);
+  return timeResponse.parse(await result.response.json()).serverTime;
+}
 
 interface Runtime {
   clock: ClockSync;
@@ -22,13 +35,7 @@ type WithRuntime = typeof globalThis & { [KEY]?: Runtime };
 function runtime(): Runtime {
   const g = globalThis as WithRuntime;
   return (g[KEY] ??= {
-    clock: new ClockSync({
-      fetchTime: async () => {
-        const result = await fetchBinance("/fapi/v1/time", {});
-        if (!result.ok) throw new Error(`/fapi/v1/time answered ${result.error.status}`);
-        return timeResponse.parse(await result.response.json()).serverTime;
-      },
-    }),
+    clock: new ClockSync({ fetchTime: fetchExchangeTime }),
     wsManagers: new Map(),
     screener: null,
   });
@@ -50,7 +57,8 @@ export function screenerEngine(): ScreenerEngine {
   if (!rt.screener) {
     const ws = new WsManager({
       baseUrl: process.env.BINANCE_WS ?? BINANCE_WS,
-      createSocket: (url) => new WebSocket(url),
+      // FIXTURES=1: the recording stands in for Binance, nothing leaves the process
+      createSocket: (url) => (fixturesEnabled() ? createServerSocket() : new WebSocket(url)),
     });
     registerWsManager("screener", ws);
     const clock = serverClock();
