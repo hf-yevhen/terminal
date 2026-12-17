@@ -18,12 +18,14 @@ export interface CandleFeedOptions {
   symbol: string;
   tf: TF;
   stream: StreamClient;
-  /** Loads the last `limit` candles from REST. */
-  fetchHistory: (limit: number) => Promise<Candle[]>;
+  /** Loads `limit` candles from REST, the last ones or, with `endTime`, those that opened at or before it. */
+  fetchHistory: (limit: number, endTime?: number) => Promise<Candle[]>;
   /** Called once with the merged series, then never again for this feed. */
   onSnapshot: (candles: Candle[]) => void;
   /** Called with the whole series after a reconnect filled the gap (PRD §5 step 6). */
   onRepair: (candles: Candle[]) => void;
+  /** Called with the whole series after older candles were prepended; `added` is how many. */
+  onOlder: (candles: Candle[], added: number) => void;
   /** Called for each live event after the snapshot. */
   onUpdate: (candle: Candle) => void;
   onStatus: (status: FeedStatus) => void;
@@ -44,6 +46,10 @@ export class CandleFeed {
   private repairAfterSnapshot = false;
   private repairAgain = false;
   private historyFailed = false;
+  private loadingOlder = false;
+  private olderExhausted = false;
+  private olderFailures = 0;
+  private olderRetryAt = 0;
   private stopped = false;
   private status: FeedStatus | null = null;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -65,6 +71,42 @@ export class CandleFeed {
     );
     this.emitStatus();
     void this.loadSnapshot();
+  }
+
+  /** The merged series as the chart shows it; null before the first snapshot. */
+  candles(): Candle[] | null {
+    return this.series;
+  }
+
+  /**
+   * Scroll-left paging (PRD §5 step 5): loads `chart.olderPageBars` candles ending right before the
+   * oldest loaded one. One request at a time; a short page means the start of trading and stops
+   * further requests; a failed one is retried after a backoff pause, so a held scroll does not hammer REST.
+   */
+  async loadOlder(): Promise<void> {
+    const first = this.series?.[0];
+    if (!first || this.loadingOlder || this.olderExhausted || this.stopped || Date.now() < this.olderRetryAt) return;
+    this.loadingOlder = true;
+    const limit = DEFAULTS.chart.olderPageBars;
+    try {
+      const page = await this.opts.fetchHistory(limit, first.t - 1);
+      if (this.stopped || this.series === null) return;
+      this.olderFailures = 0;
+      if (page.length < limit) this.olderExhausted = true;
+      // The series may have been repaired meanwhile; its oldest candle is the boundary now
+      const boundary = this.series[0].t;
+      const older = [...new Map(page.filter((c) => c.t < boundary).map((c) => [c.t, c])).values()]
+        .sort((a, b) => a.t - b.t);
+      if (older.length === 0) return;
+      this.series = [...older, ...this.series];
+      this.opts.onOlder(this.series, older.length);
+    } catch (error) {
+      if (this.stopped) return;
+      this.log.warn("candles: older history request failed", { symbol: this.opts.symbol, error: String(error) });
+      this.olderRetryAt = Date.now() + backoffDelayMs(this.olderFailures++);
+    } finally {
+      this.loadingOlder = false;
+    }
   }
 
   stop(): void {

@@ -6,10 +6,10 @@ PRD: §2 (fundingInfo, markPrice), §4 header, §5 «Загрузка и обн�
 
 **Blocked by:** 04 Resilient data connections
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] TF switch renders < 1 s, < 200 ms from cache
-- [ ] OHLC of the last 100 closed candles matches Binance Futures (fixture test)
-- [ ] Price line updates from aggTrade; candle body from kline
-- [ ] Funding shown as funding8h with countdown; unit test for normalisation
-- [ ] Scroll-left loads older history with no duplicates
+- [x] TF switch renders < 1 s, < 200 ms from cache
+- [x] OHLC of the last 100 closed candles matches Binance Futures (fixture test)
+- [x] Price line updates from aggTrade; candle body from kline
+- [x] Funding shown as funding8h with countdown; unit test for normalisation
+- [x] Scroll-left loads older history with no duplicates
