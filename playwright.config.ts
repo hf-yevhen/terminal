@@ -26,6 +26,8 @@ export default defineConfig({
   ],
   webServer: {
     command: `bun run dev --port ${PORT}`,
+    // The tests mock /api/settings; a throwaway database keeps a stray request off the developer's real one
+    env: { DB_PATH: ":memory:" },
     url: `http://localhost:${PORT}`,
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,

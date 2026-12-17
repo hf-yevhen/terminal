@@ -1,5 +1,6 @@
 import type { Page, WebSocketRoute } from "@playwright/test";
-import type { Candle, TF } from "../../lib/types";
+import type { Candle, Settings, TF } from "../../lib/types";
+import { mockSettings } from "./settings";
 
 const TF_MS: Record<TF, number> = { "1m": 60_000, "5m": 300_000, "15m": 900_000, "1h": 3_600_000 };
 
@@ -39,10 +40,18 @@ export interface BackendOptions {
   klinesDelayMs?: (tf: TF, request: number) => number;
   /** funding interval served by `/api/funding`. */
   fundingIntervalHours?: number;
+  /** Server settings the page starts with (default: the App. B defaults). */
+  settings?: Partial<Settings>;
+  /** Serve a small asset list (BTCUSDT, ETHUSDT) on `/api/stream`, so a test can pick a symbol in the right column. */
+  assets?: boolean;
+  /** Leave `/api/settings` to the real server (the restart test); default is an in-memory stand-in. */
+  realSettings?: boolean;
 }
 
 export interface Backend {
   klinesRequests: { tf: TF; limit: number; endTime?: number }[];
+  /** PUT bodies the page sent to the settings stand-in. */
+  settingsPuts: Partial<Settings>[];
   /** `/api/oi` requests: the timeframe and `endTime` of each. */
   oiRequests: { tf: TF; endTime?: number }[];
   /** Number of `/api/oi/live` requests, and the times they came at. */
@@ -57,7 +66,9 @@ export interface Backend {
 
 /** Replaces `/api/*` and the Binance /market socket with synthetic data, so the test never needs the network. */
 export async function mockBackend(page: Page, opts: BackendOptions = {}): Promise<Backend> {
-  const backend: Backend = { klinesRequests: [], oiRequests: [], oiLiveAt: [], sockets: () => connections, messages: [], push: () => {} };
+  const backend: Backend = {
+    klinesRequests: [], settingsPuts: [], oiRequests: [], oiLiveAt: [], sockets: () => connections, messages: [], push: () => {},
+  };
   let connections = 0;
   const active = new Set<WebSocketRoute>();
   backend.push = (payload) => { for (const ws of active) ws.send(JSON.stringify(payload)); };
@@ -73,6 +84,21 @@ export async function mockBackend(page: Page, opts: BackendOptions = {}): Promis
     const candles = endTime ? makeCandles(tf, limit, Number(endTime)) : makeCandles(tf, Math.min(limit, opts.initialBars ?? 300));
     await route.fulfill({ json: { candles } });
   });
+  if (!opts.realSettings) backend.settingsPuts = await mockSettings(page, opts.settings);
+  await page.route("**/api/symbols*", (route) => {
+    const wanted = new URL(route.request().url()).searchParams.get("symbol");
+    const universe = ["BTCUSDT", "ETHUSDT"].filter((s) => !wanted || s === wanted);
+    return route.fulfill({ json: { symbols: universe.map((symbol) => ({ symbol, tickSize: "0.10", pricePrecision: 2 })), tickers: [] } });
+  });
+  if (opts.assets) {
+    await page.route("**/api/stream", (route) => {
+      const tickers = ["BTCUSDT", "ETHUSDT"].map((symbol, i) => ({
+        symbol, last: 1000 * (2 - i), change5mPct: null, change24hPct: 1, quoteVolume24h: 1e9 / (i + 1),
+      }));
+      const body = `retry: 1000\nevent: snapshot\ndata: ${JSON.stringify({ ts: Date.now(), tickers })}\n\n`;
+      return route.fulfill({ status: 200, contentType: "text/event-stream", body });
+    });
+  }
   await page.route("**/api/oi/live*", async (route) => {
     backend.oiLiveAt.push(Date.now());
     // 22 000 coins, plus one more per request so every refresh is visible
@@ -90,9 +116,6 @@ export async function mockBackend(page: Page, opts: BackendOptions = {}): Promis
     const count = Math.min(endTime ? 500 : (opts.oiFirstPage ?? 300), available);
     await route.fulfill({ json: { points: makeOiPoints(tf, count, endTime ? Number(endTime) : undefined) } });
   });
-  await page.route("**/api/symbols*", (route) =>
-    route.fulfill({ json: { symbols: [{ symbol: "BTCUSDT", tickSize: "0.10", pricePrecision: 2 }] } }),
-  );
   await page.route("**/api/funding*", (route) =>
     route.fulfill({ json: { symbol: "BTCUSDT", intervalHours: opts.fundingIntervalHours ?? 8 } }),
   );
