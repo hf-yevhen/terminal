@@ -23,3 +23,23 @@ export function writeLastPanel(panel: PanelId | null): void {
     // view state is best effort
   }
 }
+
+export type AssetTab = "all" | "favorites";
+const ASSET_TAB = "scalp.view.assetTab";
+
+/** The asset list tab («Все» / «Избранное») the trader last looked at. */
+export function readAssetTab(): AssetTab {
+  try {
+    return localStorage.getItem(ASSET_TAB) === "favorites" ? "favorites" : "all";
+  } catch {
+    return "all";
+  }
+}
+
+export function writeAssetTab(tab: AssetTab): void {
+  try {
+    localStorage.setItem(ASSET_TAB, tab);
+  } catch {
+    // view state is best effort
+  }
+}
