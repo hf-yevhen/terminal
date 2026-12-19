@@ -13,7 +13,7 @@ const symbol = z.string().regex(/^[A-Z0-9]{2,20}$/);
 export const settingsSchema = {
   defaultTf: tf,
   lastSymbol: symbol,
-  favorites: z.array(symbol),
+  favorites: z.array(symbol).refine((list) => new Set(list).size === list.length, "a symbol is listed twice"),
   fibOrientation: z.enum(["extension", "retracement"]),
   fibAnchor: z.enum(["candle", "swingLeg"]),
   hints: z.record(z.string(), z.object({ enabled: z.boolean(), sound: z.boolean(), minSeverity: severity })),

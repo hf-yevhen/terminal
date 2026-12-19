@@ -32,3 +32,11 @@ test("PUT with an invalid value answers 400 with the reasons and stores nothing"
 test.each([["not json"], ["[1,2]"], ["null"], ['"text"']])("PUT with a body that is not a JSON object (%s) answers 400", async (body) => {
   expect((await putSettings(store(), put(body))).status).toBe(400);
 });
+
+test("favorites: order is stored as sent, a symbol listed twice is refused", async () => {
+  const s = store();
+  expect((await putSettings(s, put(JSON.stringify({ favorites: ["SOLUSDT", "BTCUSDT"] })))).status).toBe(200);
+  expect(s.get().favorites).toEqual(["SOLUSDT", "BTCUSDT"]);
+  expect((await putSettings(s, put(JSON.stringify({ favorites: ["SOLUSDT", "SOLUSDT"] })))).status).toBe(400);
+  expect(s.get().favorites).toEqual(["SOLUSDT", "BTCUSDT"]);
+});

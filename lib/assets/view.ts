@@ -38,6 +38,16 @@ export function visibleSymbols(rows: readonly TickerRow[], view: ListView): stri
   return searchSymbols(sortRows(liquid, view.sort, view.dir).map((r) => r.symbol), view.query);
 }
 
+/**
+ * The «Избранное» tab: favorites in the trader's own order (no sort, no liquidity filter: the trader picked
+ * them), then the search. A favorite the server does not list (delisted, or the list is still loading) has
+ * no row to draw and is skipped, but stays in the saved list.
+ */
+export function visibleFavorites(rows: readonly TickerRow[], favorites: readonly string[], query: string): string[] {
+  const listed = new Set(rows.map((r) => r.symbol));
+  return searchSymbols(favorites.filter((s) => listed.has(s)), query);
+}
+
 /** `120M`, `1.25B`, `850K` (PRD §9). */
 export function formatTurnover(usdt: number): string {
   const scaled = (divisor: number, unit: string) => {

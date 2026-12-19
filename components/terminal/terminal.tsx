@@ -54,6 +54,7 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
   const tf = settings.defaultTf;
   const setTf = useCallback((next: TF) => update({ defaultTf: next }), [update]);
   const setSymbol = useCallback((next: string) => update({ lastSymbol: next }), [update]);
+  const setFavorites = useCallback((next: string[]) => update({ favorites: next }), [update]);
   const [lastCandle, setLastCandle] = useState<Candle | null>(null);
   // The header shows the last candle's price: forget the old symbol's while the new one loads
   const openSymbol = (next: string) => {
@@ -117,7 +118,7 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
           data-testid="right-column"
           aria-label="Активы"
         >
-          <AssetList activeSymbol={symbol} onSelect={openSymbol} />
+          <AssetList activeSymbol={symbol} onSelect={openSymbol} favorites={settings.favorites} onFavoritesChange={setFavorites} />
         </aside>
       </div>
     </div>
